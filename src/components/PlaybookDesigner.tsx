@@ -151,7 +151,6 @@ const COMMON_TOOL_KINDS = [
   "workbook",
   "playbook",
   "script",
-  "secrets",
 ];
 
 const TRANSITION_NODE_PREFIX = "t:";
