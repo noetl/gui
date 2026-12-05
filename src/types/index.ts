@@ -44,7 +44,8 @@ export interface ServerStatus {
 export interface PlaybookData {
   catalog_id: string
   path: string
-  version: string
+  // A number on the wire; kept permissive for servers that send text.
+  version: number | string
   kind?: string
   content?: string
   layout?: JsonValue

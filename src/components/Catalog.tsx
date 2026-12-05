@@ -28,6 +28,7 @@ import {
   RobotOutlined,
 } from "@ant-design/icons";
 import { apiService } from "../services/api";
+import { filterCatalogEntries, latestPlaybooks } from "../services/catalogVersions";
 import { PlaybookData } from "../types";
 import "../styles/Catalog.css";
 import { useNavigate } from "react-router-dom";
@@ -90,10 +91,8 @@ function ExplainSection({ title, items }: { title: string; items: string[] }) {
 const Catalog: React.FC = () => {
   const navigate = useNavigate();
   const { setActions: setViewActions, clearActions: clearViewActions } = useViewToolbar();
-  const [playbooks, setPlaybooks] = useState<PlaybookData[]>([]);
   const [allPlaybooks, setAllPlaybooks] = useState<PlaybookData[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchLoading, setSearchLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -135,64 +134,16 @@ const Catalog: React.FC = () => {
   const [explainModalVisible, setExplainModalVisible] = useState(false);
   const [explainResult, setExplainResult] = useState<any | null>(null);
 
-  // Debounced search function
-  const debounceSearch = useCallback(
-    (() => {
-      let timeoutId: number;
-      return (query: string) => {
-        clearTimeout(timeoutId);
-        timeoutId = setTimeout(() => {
-          handleSearchInternal(query);
-        }, 300);
-      };
-    })(),
-    [allPlaybooks],
-  );
-
-  const handleSearchInternal = useCallback(
-    async (query: string) => {
-      if (!query.trim()) {
-        // If empty search, show all playbooks
-        setPlaybooks(allPlaybooks);
-        return;
-      }
-
-      try {
-        setSearchLoading(true);
-
-        // Try server-side search first
-        try {
-          const results = await apiService.searchPlaybooks(query);
-          setPlaybooks(results);
-        } catch (serverError) {
-          // Fallback to client-side search if server search fails
-          console.warn(
-            "Server search failed, falling back to client-side search:",
-            serverError,
-          );
-          const filteredPlaybooks = allPlaybooks.filter(
-            (playbook) =>
-              playbook.path.toLowerCase().includes(query.toLowerCase()) ||
-              (playbook.payload?.metadata?.description &&
-                playbook.payload.metadata.description
-                  .toLowerCase()
-                  .includes(query.toLowerCase())),
-          );
-          setPlaybooks(filteredPlaybooks);
-        }
-      } catch (err) {
-        console.error("Search failed:", err);
-        message.error("Search failed. Please try again.");
-      } finally {
-        setSearchLoading(false);
-      }
-    },
-    [allPlaybooks],
+  // Search filters the already-loaded latest-version list in memory; the
+  // whole catalog is loaded up front, so there is nothing to ask the server.
+  const playbooks = useMemo(
+    () => filterCatalogEntries(allPlaybooks, searchQuery),
+    [allPlaybooks, searchQuery],
   );
 
   const handleSearch = useCallback((query: string) => {
-    handleSearchInternal(query);
-  }, [handleSearchInternal]);
+    setSearchQuery(query);
+  }, []);
 
   useEffect(() => {
     fetchCatalogData();
@@ -203,11 +154,14 @@ const Catalog: React.FC = () => {
       setLoading(true);
       setError(null);
 
-      // Fetch playbooks and catalog widgets from FastAPI
-      const playbooksResponse = await apiService.getPlaybooks();
-
-      setPlaybooks(playbooksResponse);
-      setAllPlaybooks(playbooksResponse); // Store all playbooks for local filtering
+      // One card per catalog path: ask the server for latest versions only,
+      // and collapse client-side too in case the server ignores the flag.
+      // No resource_type filter: the server applies it BEFORE picking the
+      // latest version, so a path re-registered as another kind would still
+      // surface its old playbook version. latestPlaybooks collapses first,
+      // then keeps only paths whose latest version is a playbook.
+      const entries = await apiService.listCatalog({ latestOnly: true });
+      setAllPlaybooks(latestPlaybooks(entries));
     } catch (err) {
       console.error("Failed to fetch catalog data:", err);
       setError(
@@ -219,10 +173,8 @@ const Catalog: React.FC = () => {
   };
 
   const handleSearchInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setSearchQuery(value);
-    debounceSearch(value);
-  }, [debounceSearch]);
+    setSearchQuery(e.target.value);
+  }, []);
 
   const handleExecutePlaybook = async (catalog_id: string) => {
     try {
@@ -480,7 +432,6 @@ const Catalog: React.FC = () => {
         allowClear
         enterButton={<SearchOutlined />}
         size="middle"
-        loading={searchLoading}
         value={searchQuery}
         onSearch={handleSearch}
         onChange={handleSearchInputChange}
@@ -494,7 +445,7 @@ const Catalog: React.FC = () => {
         New Playbook
       </Button>
     </div>
-  ), [handleOpenCreateModal, handleSearch, handleSearchInputChange, searchLoading, searchQuery]);
+  ), [handleOpenCreateModal, handleSearch, handleSearchInputChange, searchQuery]);
 
   useEffect(() => {
     setViewActions(catalogViewActions);
@@ -535,6 +486,9 @@ const Catalog: React.FC = () => {
                     <div>
                       <Title level={5} style={{ margin: 0, marginBottom: 4 }}>
                         {playbook.path.split("/").pop()}
+                        <Tag style={{ marginLeft: 8 }} data-pw="catalog.card.version">
+                          v{playbook.version}
+                        </Tag>
                         <Tag
                           color={getStatusColor(playbook.status)}
                           style={{ marginLeft: 8 }}
@@ -544,9 +498,6 @@ const Catalog: React.FC = () => {
                       </Title>
                       <Space direction="horizontal" size="large">
                         <Text type="secondary">Path: {playbook.path}</Text>
-                        <Text type="secondary">
-                          Version: {playbook.version}
-                        </Text>
                         <Text type="secondary">
                           Tasks: {playbook.payload?.workflow?.length || 0}
                         </Text>

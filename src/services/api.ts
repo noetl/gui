@@ -300,6 +300,43 @@ class APIService {
     return response.data.entries;
   }
 
+  /**
+   * List catalog entries. `latest_only` is sent only when explicitly asked,
+   * and `resource_type` only when a kind is given, so older servers that do
+   * not know the flag keep working. Callers should still run the result
+   * through `collapseLatest` as a client-side safety net.
+   *
+   * If a server rejects `latest_only` (HTTP 400 or 422 from a strict request
+   * schema), the call is retried once without it and the caller's client-side
+   * collapse does the work instead.
+   */
+  async listCatalog(options: { kind?: string; latestOnly?: boolean } = {}): Promise<PlaybookData[]> {
+    const body: Record<string, unknown> = {};
+    if (options.kind) {
+      body.resource_type = options.kind;
+    }
+    let response;
+    if (options.latestOnly) {
+      try {
+        response = await apiClient.post("/catalog/list", { ...body, latest_only: true });
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status !== 400 && status !== 422) {
+          throw err;
+        }
+        console.warn(`/catalog/list rejected latest_only (HTTP ${status}); retrying without it`);
+        response = await apiClient.post("/catalog/list", body);
+      }
+    } else {
+      response = await apiClient.post("/catalog/list", body);
+    }
+    const entries: PlaybookData[] = response.data?.entries || [];
+    for (const entry of entries) {
+      entry.status = entry.status || "active";
+    }
+    return entries;
+  }
+
   async getCatalogResources(resourceType: string): Promise<PlaybookData[]> {
     const response = await apiClient.post("/catalog/list", {
       resource_type: resourceType,
