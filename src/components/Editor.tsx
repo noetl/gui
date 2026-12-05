@@ -190,7 +190,7 @@ workflow: []
     }
   };
 
-  const extractExecutionTarget = (): { path?: string; version?: string } => {
+  const extractExecutionTarget = (): { path?: string; version?: string | number } => {
     if (playbook?.path) {
       return { path: playbook.path, version: playbook.version };
     }

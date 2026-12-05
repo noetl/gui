@@ -654,7 +654,7 @@ const NoetlPrompt: React.FC<NoetlPromptProps> = ({ className }) => {
     });
   };
 
-  const resolvePlaybook = async (target: string): Promise<{ catalog_id?: string; path?: string; version?: string; label: string }> => {
+  const resolvePlaybook = async (target: string): Promise<{ catalog_id?: string; path?: string; version?: string | number; label: string }> => {
     const playbooks = await apiService.getPlaybooks();
     const match = playbooks.find((playbook) => playbook.catalog_id === target || playbook.path === target);
     if (match) {
