@@ -33,11 +33,24 @@ export function collapseLatest<T extends Pick<PlaybookData, "path" | "version">>
 }
 
 /**
- * True when the entry is a playbook, or carries no kind at all (older servers
- * omit it on `/catalog/list` responses already filtered by resource_type).
+ * True when the entry's kind is playbook, in any case (the catalog column
+ * holds both `Playbook` and `playbook`). A missing kind is not a playbook:
+ * the Catalog lists every kind, so an untyped entry cannot be assumed to be one.
  */
 export function isPlaybookEntry(entry: Pick<PlaybookData, "kind">): boolean {
-  return !entry.kind || entry.kind.toLowerCase() === "playbook";
+  return typeof entry.kind === "string" && entry.kind.toLowerCase() === "playbook";
+}
+
+/**
+ * The latest version of every path whose LATEST version is a playbook.
+ *
+ * Order matters: a path belongs to the kind of its newest version, so we
+ * collapse first and filter by kind second. Filtering first would let an
+ * older playbook version through when the path has since been re-registered
+ * as another kind (a credential, an MCP server, ...).
+ */
+export function latestPlaybooks<T extends Pick<PlaybookData, "path" | "version" | "kind">>(entries: T[]): T[] {
+  return collapseLatest(entries).filter(isPlaybookEntry);
 }
 
 /**

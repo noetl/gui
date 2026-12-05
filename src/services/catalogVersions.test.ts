@@ -3,6 +3,7 @@ import {
   collapseLatest,
   filterCatalogEntries,
   isPlaybookEntry,
+  latestPlaybooks,
   versionNumber,
 } from "./catalogVersions";
 
@@ -61,11 +62,40 @@ describe("collapseLatest", () => {
 });
 
 describe("isPlaybookEntry", () => {
-  it("accepts playbook kinds (any case) and entries without a kind", () => {
+  it("accepts playbook kinds in any case and rejects other or missing kinds", () => {
     expect(isPlaybookEntry({ kind: "Playbook" })).toBe(true);
     expect(isPlaybookEntry({ kind: "playbook" })).toBe(true);
-    expect(isPlaybookEntry({})).toBe(true);
+    expect(isPlaybookEntry({ kind: "PLAYBOOK" })).toBe(true);
+    expect(isPlaybookEntry({})).toBe(false);
+    expect(isPlaybookEntry({ kind: null as unknown as string })).toBe(false);
     expect(isPlaybookEntry({ kind: "Agent" })).toBe(false);
+  });
+});
+
+describe("latestPlaybooks", () => {
+  const k = (catalog_id: string, path: string, version: number | string, kind?: string) => ({
+    ...e(catalog_id, path, version),
+    kind,
+  });
+
+  it("drops a path whose LATEST version is another kind, even if older versions are playbooks", () => {
+    const out = latestPlaybooks([
+      k("p1", "shared/thing", 1, "Playbook"),
+      k("p2", "shared/thing", 2, "playbook"),
+      k("c3", "shared/thing", 3, "credential"),
+      k("m1", "tools/mcp", 2, "mcp"),
+      k("m0", "tools/mcp", 1, "Playbook"),
+    ]);
+    expect(out).toEqual([]);
+  });
+
+  it("keeps a path whose latest version is a playbook, even if older versions were another kind", () => {
+    const out = latestPlaybooks([
+      k("c1", "flows/a", 1, "credential"),
+      k("p2", "flows/a", "2", "Playbook"),
+      k("x1", "flows/b", 1, "playbook"),
+    ]);
+    expect(out.map((x) => x.catalog_id)).toEqual(["p2", "x1"]);
   });
 });
 

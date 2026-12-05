@@ -28,11 +28,7 @@ import {
   RobotOutlined,
 } from "@ant-design/icons";
 import { apiService } from "../services/api";
-import {
-  collapseLatest,
-  filterCatalogEntries,
-  isPlaybookEntry,
-} from "../services/catalogVersions";
+import { filterCatalogEntries, latestPlaybooks } from "../services/catalogVersions";
 import { PlaybookData } from "../types";
 import "../styles/Catalog.css";
 import { useNavigate } from "react-router-dom";
@@ -160,9 +156,12 @@ const Catalog: React.FC = () => {
 
       // One card per catalog path: ask the server for latest versions only,
       // and collapse client-side too in case the server ignores the flag.
-      // Only playbook kinds are shown here for now.
-      const entries = await apiService.listCatalog({ kind: "playbook", latestOnly: true });
-      setAllPlaybooks(collapseLatest(entries.filter(isPlaybookEntry)));
+      // No resource_type filter: the server applies it BEFORE picking the
+      // latest version, so a path re-registered as another kind would still
+      // surface its old playbook version. latestPlaybooks collapses first,
+      // then keeps only paths whose latest version is a playbook.
+      const entries = await apiService.listCatalog({ latestOnly: true });
+      setAllPlaybooks(latestPlaybooks(entries));
     } catch (err) {
       console.error("Failed to fetch catalog data:", err);
       setError(
