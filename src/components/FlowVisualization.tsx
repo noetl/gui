@@ -46,12 +46,19 @@ const nodeMeta: Record<string, { icon: string; color: string; label: string }> =
   http: { icon: '🌐', color: '#9333ea', label: 'http' },
   duckdb: { icon: '🦆', color: '#0d9488', label: 'duckdb' },
   postgres: { icon: '🐘', color: '#1d4ed8', label: 'postgres' },
+  playbook: { icon: '📘', color: '#4b5563', label: 'playbook' },
+  // Legacy kinds: no worker runs them any more, but keep their icons so old
+  // playbooks that still reference them render instead of falling back.
   secrets: { icon: '🔐', color: '#6d28d9', label: 'secrets' },
   playbooks: { icon: '📘', color: '#4b5563', label: 'playbooks' },
   loop: { icon: '🔁', color: '#a16207', label: 'loop' },
   end: { icon: '🏁', color: '#dc2626', label: 'end' },
   log: { icon: '📝', color: '#64748b', label: 'log' },
 };
+
+// Kinds kept in nodeMeta only so old playbooks render; never offer them as a
+// choice because no worker runs them.
+const LEGACY_NODE_KINDS = new Set(['secrets', 'playbooks']);
 
 const FlowVisualization: React.FC<FlowVisualizationProps> = ({
   visible,
@@ -96,6 +103,7 @@ const FlowVisualization: React.FC<FlowVisualizationProps> = ({
       case 'workbook':
       case 'duckdb':
       case 'postgres':
+      case 'playbook':
       case 'secrets':
       case 'playbooks':
       case 'loop':
@@ -375,7 +383,8 @@ const FlowVisualization: React.FC<FlowVisualizationProps> = ({
           ) {
             demoTasks = [
               { id: "demo-1", name: "Start", type: 'start', enabled: true },
-              { id: "demo-2", name: "Load Secrets", type: 'secrets', enabled: true },
+              // Credentials come from the keychain section, not a step kind.
+              { id: "demo-2", name: "Load Credentials (keychain)", type: 'playbook', enabled: true },
               { id: "demo-3", name: "Query DuckDB", type: 'duckdb', enabled: true },
               { id: "demo-4", name: "Query Postgres", type: 'postgres', enabled: true },
               { id: "demo-5", name: "Process Results", type: 'python', enabled: true },
@@ -390,7 +399,7 @@ const FlowVisualization: React.FC<FlowVisualizationProps> = ({
               { id: "demo-3", name: "Python Transform", type: 'python', enabled: true },
               { id: "demo-4", name: "DuckDB Analytics", type: 'duckdb', enabled: true },
               { id: "demo-5", name: "Postgres Storage", type: 'postgres', enabled: true },
-              { id: "demo-6", name: "Call Sub-Playbook", type: 'playbooks', enabled: true },
+              { id: "demo-6", name: "Call Sub-Playbook", type: 'playbook', enabled: true },
               { id: "demo-7", name: "Workbook Task", type: 'workbook', enabled: true },
               { id: "demo-8", name: "Iterator Loop", type: 'loop', enabled: true },
               { id: "demo-9", name: "End Workflow", type: 'end', enabled: true },
@@ -425,7 +434,7 @@ const FlowVisualization: React.FC<FlowVisualizationProps> = ({
           { id: "empty-3", name: "Python Example", type: 'python', enabled: true },
           { id: "empty-4", name: "DuckDB Example", type: 'duckdb', enabled: true },
           { id: "empty-5", name: "Postgres Example", type: 'postgres', enabled: true },
-          { id: "empty-6", name: "Playbooks Example", type: 'playbooks', enabled: true },
+          { id: "empty-6", name: "Playbook Example", type: 'playbook', enabled: true },
           { id: "empty-7", name: "Workbook Example", type: 'workbook', enabled: true },
           { id: "empty-8", name: "Loop Example", type: 'loop', enabled: true },
           { id: "empty-9", name: "End", type: 'end', enabled: true },
@@ -588,7 +597,9 @@ const FlowVisualization: React.FC<FlowVisualizationProps> = ({
               disabled={!!readOnly}
               value={activeTask.type}
               onChange={(val) => handleEditTask({ ...activeTask, type: val })}
-              options={Object.keys(nodeMeta).map(t => ({ value: t, label: `${nodeMeta[t]?.icon || ''} ${nodeMeta[t]?.label || t}` }))}
+              options={Object.keys(nodeMeta)
+                .filter(t => !LEGACY_NODE_KINDS.has(t) || t === activeTask.type)
+                .map(t => ({ value: t, label: `${nodeMeta[t]?.icon || ''} ${nodeMeta[t]?.label || t}` }))}
               style={{ width: '100%' }}
             />
           </div>

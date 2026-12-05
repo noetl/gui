@@ -30,6 +30,8 @@ export const nodeTypes = {
     python: PythonNode,
     duckdb: DuckDbNode,
     postgres: PostgresNode,
+    playbook: PlaybooksNode,
+    // Legacy alias: keep so older playbooks using `playbooks` still render.
     playbooks: PlaybooksNode,
     loop: LoopNode,
     workbook: WorkbookNode,
@@ -46,7 +48,7 @@ export const initNodes = [
 
     // Database and orchestration nodes (row 2)
     { id: 'postgres1', type: 'postgres', data: { name: 'db-query', query: 'SELECT * FROM users' }, position: { x: 500, y: 50 } },
-    { id: 'playbooks1', type: 'playbooks', data: { name: 'sub-playbook', path: 'catalog/example' }, position: { x: 500, y: 150 } },
+    { id: 'playbooks1', type: 'playbook', data: { name: 'sub-playbook', path: 'catalog/example' }, position: { x: 500, y: 150 } },
     { id: 'workbook1', type: 'workbook', data: { name: 'example_task' }, position: { x: 500, y: 250 } },
     { id: 'loop1', type: 'loop', data: { name: 'iterator', collection: '{{ items }}' }, position: { x: 500, y: 350 } },
 
