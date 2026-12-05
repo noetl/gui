@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.12.4](https://github.com/noetl/gui/compare/v1.12.3...v1.12.4) (2026-12-05)
+
+### Bug Fixes
+
+* **catalog:** a path takes the kind of its latest version; retry without latest_only on 400/422 ([184a185](https://github.com/noetl/gui/commit/184a185b72f0ad95a25f68f99a3133bc1aad88c1))
+* **catalog:** show only the latest version of each playbook ([4ddf9b5](https://github.com/noetl/gui/commit/4ddf9b50b65d937b6670cb3776fbb8ec2713b96b))
+
 ## [1.12.3](https://github.com/noetl/gui/compare/v1.12.2...v1.12.3) (2026-12-05)
 
 ### Bug Fixes
