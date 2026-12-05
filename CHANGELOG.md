@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.12.3](https://github.com/noetl/gui/compare/v1.12.2...v1.12.3) (2026-12-05)
+
+### Bug Fixes
+
+* **designer:** stop offering retired tool kinds (secrets, playbooks); demo flow uses playbook ([91f444e](https://github.com/noetl/gui/commit/91f444e6b92a556f1d5aec5defe50091ccf49509))
+
 ## [1.12.2](https://github.com/noetl/gui/compare/v1.12.1...v1.12.2) (2026-09-25)
 
 ### Bug Fixes
