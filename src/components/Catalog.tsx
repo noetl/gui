@@ -28,7 +28,7 @@ import {
   RobotOutlined,
 } from "@ant-design/icons";
 import { apiService } from "../services/api";
-import { filterCatalogEntries, latestPlaybooks } from "../services/catalogVersions";
+import { filterCatalogEntries, isExposedInUi, latestPlaybooks } from "../services/catalogVersions";
 import { PlaybookData } from "../types";
 import "../styles/Catalog.css";
 import { useNavigate } from "react-router-dom";
@@ -553,19 +553,21 @@ const Catalog: React.FC = () => {
                     >
                       Explain with AI
                     </Button>
-                    <Button
-                      type="default"
-                      icon={<PlayCircleOutlined />}
-                      onClick={() => {
-                        setRunDialogPath(playbook.path);
-                        setRunDialogTitle(playbook.payload?.metadata?.name as string | undefined);
-                        setRunDialogOpen(true);
-                      }}
-                      disabled={playbook.status !== "active"}
-                      data-pw={`catalog.run-with-form`}
-                    >
-                      Run
-                    </Button>
+                    {isExposedInUi(playbook.payload) && (
+                      <Button
+                        type="default"
+                        icon={<PlayCircleOutlined />}
+                        onClick={() => {
+                          setRunDialogPath(playbook.path);
+                          setRunDialogTitle(playbook.payload?.metadata?.name as string | undefined);
+                          setRunDialogOpen(true);
+                        }}
+                        disabled={playbook.status !== "active"}
+                        data-pw={`catalog.run-with-form`}
+                      >
+                        Run
+                      </Button>
+                    )}
                     <Button
                       type="primary"
                       icon={<PlayCircleOutlined />}

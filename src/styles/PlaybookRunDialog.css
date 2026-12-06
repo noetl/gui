@@ -14,7 +14,36 @@
 .playbook-run-dialog-description {
   margin-bottom: 12px;
   color: var(--mc-muted);
+  word-break: break-word;
+}
+
+.playbook-run-dialog-description p,
+.playbook-run-dialog-description ul,
+.playbook-run-dialog-description ol,
+.playbook-run-dialog-description pre {
+  margin: 0 0 8px;
+}
+
+.playbook-run-dialog-description h1,
+.playbook-run-dialog-description h2,
+.playbook-run-dialog-description h3,
+.playbook-run-dialog-description h4,
+.playbook-run-dialog-description h5,
+.playbook-run-dialog-description h6 {
+  margin: 0 0 8px;
+  color: var(--mc-text);
+  font-size: 14px;
+}
+
+.playbook-run-dialog-description ul,
+.playbook-run-dialog-description ol {
+  padding-left: 20px;
+}
+
+.playbook-run-dialog-description pre {
   white-space: pre-wrap;
+  font-family: var(--mc-font-mono);
+  font-size: 12px;
 }
 
 .playbook-run-dialog-form .ant-form-item {

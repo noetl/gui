@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   collapseLatest,
   filterCatalogEntries,
+  isExposedInUi,
   isPlaybookEntry,
   latestPlaybooks,
   versionNumber,
@@ -115,5 +116,29 @@ describe("filterCatalogEntries", () => {
     expect(filterCatalogEntries(entries, "janitor").map((x) => x.catalog_id)).toEqual(["2"]);
     expect(filterCatalogEntries(entries, "old rows").map((x) => x.catalog_id)).toEqual(["2"]);
     expect(filterCatalogEntries(entries, "nothing-matches")).toEqual([]);
+  });
+});
+
+describe("isExposedInUi", () => {
+  it("is true only for metadata.exposed_in_ui === true", () => {
+    expect(isExposedInUi({ metadata: { exposed_in_ui: true } })).toBe(true);
+  });
+
+  it("is false when the flag is false or missing", () => {
+    expect(isExposedInUi({ metadata: { exposed_in_ui: false } })).toBe(false);
+    expect(isExposedInUi({ metadata: { name: "x" } })).toBe(false);
+    expect(isExposedInUi({})).toBe(false);
+  });
+
+  it("does not accept a string 'true'", () => {
+    expect(isExposedInUi({ metadata: { exposed_in_ui: "true" } })).toBe(false);
+  });
+
+  it("is false for non-object payloads", () => {
+    expect(isExposedInUi(undefined)).toBe(false);
+    expect(isExposedInUi(null)).toBe(false);
+    expect(isExposedInUi("metadata")).toBe(false);
+    expect(isExposedInUi(42)).toBe(false);
+    expect(isExposedInUi({ metadata: "exposed_in_ui" })).toBe(false);
   });
 });

@@ -18,6 +18,7 @@ import { useNavigate } from "react-router-dom";
 import { apiService } from "../services/api";
 import { extractAgentText } from "../services/agentResult";
 import type { ExecutionData, UiSchema, UiSchemaField } from "../types";
+import { AppMarkdown } from "./widgets/AppMarkdown";
 import "../styles/PlaybookRunDialog.css";
 
 const { Title, Text, Paragraph } = Typography;
@@ -258,13 +259,11 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
       {phase === "form" && schema && (
         <>
           {schema.description_markdown && (
-            // metadata.description from the playbook YAML. Phase 1 renders
-            // it as preformatted text (CSS preserves whitespace + line
-            // wraps) — markdown rendering is a follow-up that needs a
-            // real markdown library + sanitiser added to the GUI deps.
-            <pre className="playbook-run-dialog-description">
-              {schema.description_markdown}
-            </pre>
+            // metadata.description from the playbook YAML, rendered with the
+            // dependency-free AppMarkdown widget (HTML is escaped first).
+            <div className="playbook-run-dialog-description">
+              <AppMarkdown args={{ text: schema.description_markdown }} />
+            </div>
           )}
           {schema.fields.length === 0 ? (
             <Alert
