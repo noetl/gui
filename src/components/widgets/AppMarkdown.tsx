@@ -38,7 +38,8 @@ function renderInline(line: string): string {
   return out;
 }
 
-function renderBlocks(source: string): string {
+/** Render the supported markdown subset to HTML. The source is HTML-escaped first. */
+export function renderMarkdownHtml(source: string): string {
   const escaped = escapeHtml(source);
   const lines = escaped.split("\n");
   const out: string[] = [];
@@ -105,7 +106,7 @@ function renderBlocks(source: string): string {
 }
 
 export function AppMarkdown({ args }: WidgetProps<AppMarkdownArgs>) {
-  const html = useMemo(() => renderBlocks(args?.text || ""), [args?.text]);
+  const html = useMemo(() => renderMarkdownHtml(args?.text || ""), [args?.text]);
   return (
     <div
       className="noetl-widget noetl-widget-markdown"
