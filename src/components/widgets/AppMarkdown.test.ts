@@ -15,6 +15,20 @@ describe("renderMarkdownHtml", () => {
     expect(html).toContain("&lt;script&gt;");
   });
 
+  it("does not let a quote in a link URL break out of the href attribute", () => {
+    const html = renderMarkdownHtml('[x](https://a"onmouseover=alert(1))');
+    for (const match of html.matchAll(/href="([^"]*)"/g)) {
+      expect(match[1]).not.toContain('"');
+    }
+    expect(html).not.toMatch(/href="[^"]*"\s*onmouseover/i);
+    expect(html).not.toMatch(/<a[^>]*\sonmouseover=/i);
+  });
+
+  it("does not render javascript: links as anchors", () => {
+    const html = renderMarkdownHtml("[x](javascript:alert(1))");
+    expect(html).not.toMatch(/<a[^>]*href="\s*javascript:/i);
+  });
+
   it("returns an empty string for empty input", () => {
     expect(renderMarkdownHtml("")).toBe("");
   });

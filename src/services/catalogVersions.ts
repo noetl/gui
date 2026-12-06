@@ -54,21 +54,6 @@ export function latestPlaybooks<T extends Pick<PlaybookData, "path" | "version" 
 }
 
 /**
- * True only when the catalog payload opts in to the run form with
- * `metadata.exposed_in_ui: true` (strict boolean; a string "true" does not count).
- */
-export function isExposedInUi(payload: unknown): boolean {
-  if (!payload || typeof payload !== "object") {
-    return false;
-  }
-  const metadata = (payload as { metadata?: unknown }).metadata;
-  if (!metadata || typeof metadata !== "object") {
-    return false;
-  }
-  return (metadata as { exposed_in_ui?: unknown }).exposed_in_ui === true;
-}
-
-/**
  * Case-insensitive in-memory search over path and payload metadata
  * name/description. An empty query returns the input unchanged.
  */

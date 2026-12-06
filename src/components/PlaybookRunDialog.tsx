@@ -45,6 +45,15 @@ type RunDialogProps = {
 
 type RunPhase = "form" | "loading-schema" | "schema-error" | "running" | "terminal";
 
+/**
+ * True only when the ui_schema explicitly says the playbook is not
+ * exposed in the UI (`exposed_in_ui === false`). A missing flag means an
+ * older server that does not report it, so the form stays available.
+ */
+export function isRunBlockedByUiSchema(schema: Pick<UiSchema, "exposed_in_ui"> | null | undefined): boolean {
+  return schema?.exposed_in_ui === false;
+}
+
 const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -165,7 +174,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   };
 
   const handleSubmit = async () => {
-    if (!path || !schema) return;
+    if (!path || !schema || isRunBlockedByUiSchema(schema)) return;
     setSubmitting(true);
     // Clear any error / stale execution data from a previous attempt so
     // a successful resubmit doesn't keep showing a leftover warning in
@@ -221,6 +230,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
       onCancel={onClose}
       footer={renderFooter({
         phase,
+        runBlocked: isRunBlockedByUiSchema(schema),
         submitting,
         onClose,
         onSubmit: handleSubmit,
@@ -265,7 +275,14 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
               <AppMarkdown args={{ text: schema.description_markdown }} />
             </div>
           )}
-          {schema.fields.length === 0 ? (
+          {isRunBlockedByUiSchema(schema) ? (
+            <Alert
+              type="info"
+              showIcon
+              message="This playbook is not exposed in the UI"
+              description="Its metadata.exposed_in_ui is not true, so the run form is disabled. Use Execute or the JSON payload modal on the catalog row instead."
+            />
+          ) : schema.fields.length === 0 ? (
             <Alert
               type="info"
               showIcon
@@ -516,6 +533,7 @@ const ExecutionResultPanel: React.FC<{
 
 function renderFooter({
   phase,
+  runBlocked,
   submitting,
   onClose,
   onSubmit,
@@ -523,6 +541,7 @@ function renderFooter({
   navigate,
 }: {
   phase: RunPhase;
+  runBlocked: boolean;
   submitting: boolean;
   onClose: () => void;
   onSubmit: () => void;
@@ -549,7 +568,7 @@ function renderFooter({
     );
   }
 
-  if (phase === "form") {
+  if (phase === "form" && !runBlocked) {
     return (
       <Space>
         <Button onClick={onClose}>Cancel</Button>
