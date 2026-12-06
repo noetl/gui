@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.13.0](https://github.com/noetl/gui/compare/v1.12.4...v1.13.0) (2026-12-06)
+
+### Features
+
+* **catalog:** block the run form for playbooks with exposed_in_ui false and render its description as markdown ([#53](https://github.com/noetl/gui/issues/53)) ([15134f5](https://github.com/noetl/gui/commit/15134f56d3347d63b666ec9cfab9f61186167ed5)), closes [#15](https://github.com/noetl/gui/issues/15)
+
 ## [1.12.4](https://github.com/noetl/gui/compare/v1.12.3...v1.12.4) (2026-12-05)
 
 ### Bug Fixes
