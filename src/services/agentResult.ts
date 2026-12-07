@@ -133,3 +133,102 @@ export function extractAgentRender(execution: ExecutionData): Record<string, unk
   }
   return undefined;
 }
+
+/**
+ * Output of the step that finished a playbook run, as shown by the
+ * catalog Run dialog's result panel.
+ *
+ * ``text`` is set when the step's data is a string; ``data`` is set for
+ * any other JSON value. ``step`` is the step's ``node_name``; ``source``
+ * says whether it came from the terminal step itself or from the
+ * step.exit fallback.
+ */
+export interface TerminalStepOutput {
+  text?: string;
+  data?: unknown;
+  step?: string;
+  source: "terminal" | "fallback";
+}
+
+const PLAYBOOK_COMPLETED_TYPES = new Set(["playbook.completed", "playbook_completed"]);
+
+function isEmptyOutput(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === "string") return value.trim() === "";
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === "object") return Object.keys(value as object).length === 0;
+  return false;
+}
+
+/**
+ * The ``data`` a step.exit event carries, or undefined.
+ *
+ * Verified wire shapes (noetl/server, noetl/cli):
+ *  - server event log: the worker's step.exit payload is stored as
+ *    ``result.context`` inside the ``{status, context?, reference?}``
+ *    envelope (``build_result_object``), so the data is
+ *    ``result.context.data``;
+ *  - CLI local event buffer: ``result = {data: <step result>}``, so the
+ *    data is ``result.data``.
+ */
+export function stepExitData(event: unknown): unknown {
+  const result = asRecord(asRecord(event)?.result);
+  if (!result) return undefined;
+  const context = asRecord(result.context);
+  if (context && "data" in context) return context.data;
+  if ("data" in result) return result.data;
+  return undefined;
+}
+
+/**
+ * Events in log order. Sorted by ``event_id`` when every event carries a
+ * positive numeric id (stable, so snowflake ids that collide after the
+ * JS number conversion keep the server's order); otherwise the array
+ * order the server returned is kept.
+ */
+function eventsInOrder(events: unknown[]): Array<Record<string, unknown>> {
+  const records = events
+    .map((event) => asRecord(event))
+    .filter((event): event is Record<string, unknown> => Boolean(event));
+  const sortable = records.every(
+    (event) => typeof event.event_id === "number" && Number.isFinite(event.event_id) && event.event_id > 0,
+  );
+  if (!sortable) return records;
+  return records
+    .map((event, index) => ({ event, index }))
+    .sort((a, b) => (a.event.event_id as number) - (b.event.event_id as number) || a.index - b.index)
+    .map(({ event }) => event);
+}
+
+/**
+ * Output of the run's terminal step, once the playbook has completed.
+ *
+ * Returns undefined unless a ``playbook.completed`` event is present.
+ * The terminal step is the last ``step.exit`` event before the first
+ * ``playbook.completed`` event, in log order. Its ``data`` (see
+ * {@link stepExitData}) is returned when non-empty. When it is empty
+ * (a noop step such as ``end``), the latest earlier ``step.exit`` with
+ * non-empty data is returned instead. Returns undefined when no
+ * step.exit has data, so callers keep their existing rendering.
+ */
+export function extractTerminalStepOutput(
+  execution: ExecutionData | null | undefined,
+): TerminalStepOutput | undefined {
+  const rawEvents = (execution as { events?: unknown } | null | undefined)?.events;
+  if (!Array.isArray(rawEvents) || rawEvents.length === 0) return undefined;
+  const events = eventsInOrder(rawEvents);
+  const completedIndex = events.findIndex(
+    (event) => typeof event.event_type === "string" && PLAYBOOK_COMPLETED_TYPES.has(event.event_type),
+  );
+  if (completedIndex < 0) return undefined;
+
+  const exits = events.slice(0, completedIndex).filter((event) => event.event_type === "step.exit");
+  for (let i = exits.length - 1; i >= 0; i -= 1) {
+    const data = stepExitData(exits[i]);
+    if (isEmptyOutput(data)) continue;
+    const step = typeof exits[i].node_name === "string" ? (exits[i].node_name as string) : undefined;
+    const source = i === exits.length - 1 ? "terminal" : "fallback";
+    return typeof data === "string" ? { text: data, step, source } : { data, step, source };
+  }
+  return undefined;
+}

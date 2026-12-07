@@ -16,7 +16,7 @@ import {
 import { PlayCircleOutlined, FileTextOutlined } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
 import { apiService } from "../services/api";
-import { extractAgentText } from "../services/agentResult";
+import { extractAgentText, extractTerminalStepOutput } from "../services/agentResult";
 import type { ExecutionData, UiSchema, UiSchemaField } from "../types";
 import { AppMarkdown } from "./widgets/AppMarkdown";
 import "../styles/PlaybookRunDialog.css";
@@ -280,7 +280,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
               type="info"
               showIcon
               message="This playbook is not exposed in the UI"
-              description="Its metadata.exposed_in_ui is not true, so the run form is disabled. Use Execute or the JSON payload modal on the catalog row instead."
+              description="Its metadata.exposed_in_ui is false, so the run form is disabled. Use Execute or the JSON payload modal on the catalog row instead."
             />
           ) : schema.fields.length === 0 ? (
             <Alert
@@ -496,7 +496,20 @@ const ExecutionResultPanel: React.FC<{
   const status = (execution?.status || "running").toLowerCase();
   const tone = status === "failed" ? "error" : status === "completed" ? "success" : "processing";
 
-  const text = useMemo(() => (execution ? extractAgentText(execution) : ""), [execution]);
+  // The terminal step's output wins once playbook.completed is in the
+  // event log; otherwise keep the agent-text extraction.
+  const terminal = useMemo(() => extractTerminalStepOutput(execution), [execution]);
+  const text = useMemo(() => {
+    if (terminal) {
+      if (terminal.text !== undefined) return terminal.text;
+      try {
+        return JSON.stringify(terminal.data, null, 2);
+      } catch {
+        return String(terminal.data);
+      }
+    }
+    return execution ? extractAgentText(execution) : "";
+  }, [execution, terminal]);
 
   return (
     <div className="playbook-run-dialog-result">
@@ -514,6 +527,13 @@ const ExecutionResultPanel: React.FC<{
 
       {error && (
         <Alert type="warning" showIcon message="Result panel notice" description={error} />
+      )}
+
+      {terminal?.step && (
+        <Text type="secondary">
+          Output of step <Text code>{terminal.step}</Text>
+          {terminal.source === "fallback" ? " (latest step with output; the terminal step returned none)" : ""}
+        </Text>
       )}
 
       {text && (
