@@ -146,10 +146,26 @@ For a release tag it builds the image natively and pushes `:v<version>-arm64`.
 It pulls the amd64 image the workflow pushed and re-pushes it as
 `:v<version>-amd64`. It joins both into a manifest list and pushes it to the
 staging tag `:v<version>-multiarch`, then checks that the registry lists amd64
-and arm64 with the digests it just pushed. Only after that check passes does it
-push the same list to `:v<version>` and `:<version>` and check `:v<version>`
-and `:<version>` again. If the staging check fails, no release tag is touched
-and `:v<version>-amd64` stays available for a rollback.
+and arm64 with the digests it just pushed. If the staging check fails, no
+release tag is touched.
+
+After that, it promotes one tag at a time. It checks each tag right after its
+push: both architectures, both image digests, and a list digest equal to the
+staged one. The order is `:<version>`, then with `--aliases`
+`:<major>.<minor>`, `:<major>` and `:latest`, and the canonical `:v<version>`
+last. On the first failure it stops with `reason=promote-<tag>`, naming the
+tag. Every intermediate state is a valid image: each tag is either still the
+workflow's amd64-only image or the multi-arch list for the same release.
+Nothing is deleted, `:v<version>-amd64` stays as the rollback source, and a
+re-run converges. Promotion replaces the index the workflow pushed, so the
+joined tags do not keep the CI provenance attestation or the exact amd64
+manifest digest from CI.
+
+The clone and the build run with umask 022, and the clone is also made
+`go+rX`. Before pushing, the script checks in a throwaway container that every
+file under `/usr/share/nginx/html` is world-readable. If not, it stops with
+exit 8 and `reason=bad-file-modes`. Without this, nginx would answer 403 for
+`/env-config.js`.
 
 The script, its lock, work dirs and logs all live in `~/builds/gui-arm64/` on
 the Spark box. Copy the script there first, then pipe the GHCR token over ssh
@@ -160,6 +176,7 @@ There is no environment variable for it, and it never goes on a command line:
 ssh kadyapam@spark-734e 'mkdir -p ~/builds/gui-arm64'
 scp scripts/build-arm64-spark.sh kadyapam@spark-734e:builds/gui-arm64/
 TOK="$(<secret-manager-command>)"
+# --aliases only when v1.15.0 is the newest release:
 printf '%s\n' "$TOK" | ssh kadyapam@spark-734e 'bash ~/builds/gui-arm64/build-arm64-spark.sh v1.15.0 --aliases'
 unset TOK
 ```
@@ -168,17 +185,25 @@ unset TOK
   multi-arch list. The script refuses (exit 13, `reason=not-latest-release`)
   unless the tag is the `tag_name` of
   `https://api.github.com/repos/noetl/gui/releases/latest`. It checks this
-  before the build and again right before it pushes the alias tags, so an older
-  tag never moves `latest` backwards. If the lookup fails, it also refuses. The
-  workflow moves these tags on every release, so they stay amd64-only until the
-  script runs with `--aliases`.
+  before the build, right before each alias push, and once more after the last
+  one, so an older tag never moves `latest` backwards. If the lookup fails, it
+  also refuses. If a newer release appears during the run, the script stops
+  there and does not repair anything. The newer release's CI build re-pushes the
+  aliases itself a few minutes later, so a brief move fixes itself. Then run the
+  script for the newer tag. The workflow moves these tags on every release, so
+  they stay amd64-only until the script runs with `--aliases`.
 - `--dry-run` prints the commands without running anything. It does not read
   stdin or need a token.
 - The script is safe to re-run. Logs are in `~/builds/gui-arm64/` on the Spark
-  box and are readable only by the owner. The last stdout line is always a
-  `RESULT` line: `RESULT pushed ...` or `RESULT failed reason=...`, including
-  for unexpected errors (`reason=unexpected`) and interrupts
-  (`reason=interrupted`). The header of the script lists the exit codes.
+  box and are readable only by the owner. It prints exactly one `RESULT` line,
+  unless the shell is killed with SIGKILL: `RESULT pushed ...` or
+  `RESULT failed reason=...`, including for unexpected errors
+  (`reason=unexpected`) and interrupts (`reason=interrupted`). It is the last
+  stdout line and also goes to the log. If stdout is closed, for example after an
+  ssh hangup, the line still reaches the log. With GNU tee
+  (`--output-error`), progress goes to both stdout and the log. Otherwise
+  progress goes only to the log and stdout gets just the `RESULT` line. The
+  header of the script lists the exit codes.
 
 ## Pull published image
 
