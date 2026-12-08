@@ -4,6 +4,7 @@ import { Button, Input } from "antd";
 import { ClearOutlined, EnterOutlined } from "@ant-design/icons";
 import type { InputRef } from "antd";
 import { apiService } from "../services/api";
+import { paginate, parsePlaybooksArgs, playbooksPageCommand } from "../services/playbookPaging";
 import { ExecutionData, PlaybookData } from "../types";
 import { WidgetRenderer } from "./widgets";
 import type { WidgetContent, WidgetMessageEvent } from "./widgets";
@@ -216,9 +217,9 @@ function parseWorkload(raw: string): Record<string, unknown> {
   return workload;
 }
 
-function summarizePlaybooks(playbooks: PlaybookData[]): { text: string; actions?: PromptAction[] } {
-  if (playbooks.length === 0) return { text: "no playbooks found" };
-  const visible = playbooks.slice(0, 8);
+/** Rows for one page of playbooks (the caller does the paging). */
+function summarizePlaybooks(visible: PlaybookData[]): { text: string; actions?: PromptAction[] } {
+  if (visible.length === 0) return { text: "no playbooks found" };
   return {
     text: visible.map((playbook) => {
     const description = playbook.payload?.metadata?.description || playbook.payload?.metadata?.name || "";
@@ -1127,6 +1128,7 @@ const NoetlPrompt: React.FC<NoetlPromptProps> = ({ className }) => {
               "open <view|execution_id>        open a view or execution detail",
               "status                          check server health",
               "playbooks [query]               discover catalog playbooks",
+              "  [--page N] [--limit N]        page through results (-p N, -n N)",
               "executions [status]             list recent executions",
               "run <playbook> [json|--set k=v] start a playbook",
               "report <execution_id>           summarize execution state and events",
@@ -1235,8 +1237,31 @@ const NoetlPrompt: React.FC<NoetlPromptProps> = ({ className }) => {
       } else if (verb === "k8s" || verb === "kube" || verb === "kubectl") {
         await runKubernetesCommand(restParts[0] || "pods", restParts.slice(1));
       } else if (verb === "playbooks" || verb === "catalog") {
-        const playbooks = rest ? await apiService.searchPlaybooks(rest) : await apiService.getPlaybooks();
-        append({ tone: "output", ...summarizePlaybooks(playbooks) });
+        const args = parsePlaybooksArgs(restParts);
+        const playbooks = args.query ? await apiService.searchPlaybooks(args.query) : await apiService.getPlaybooks();
+        const paged = paginate(playbooks, args.page, args.limit);
+        const rows = summarizePlaybooks(paged.items);
+        if (paged.total === 0) {
+          append({ tone: "output", ...rows });
+        } else {
+          const prevCommand = paged.page > 1 ? playbooksPageCommand(args, paged.page - 1, verb) : undefined;
+          const nextCommand = paged.page < paged.pageCount ? playbooksPageCommand(args, paged.page + 1, verb) : undefined;
+          const footer = [
+            `page ${paged.page}/${paged.pageCount}`,
+            ...(args.page > paged.pageCount ? [`requested page ${args.page}, showing last page`] : []),
+            `showing ${paged.start}-${paged.end} of ${paged.total}`,
+            ...(nextCommand ? [nextCommand] : []),
+          ].join(" :: ");
+          const pageActions: PromptAction[] = [
+            ...(prevCommand ? [{ label: "previous page", description: prevCommand, command: prevCommand }] : []),
+            ...(nextCommand ? [{ label: "next page", description: nextCommand, command: nextCommand }] : []),
+          ];
+          append({
+            tone: "output",
+            text: `${rows.text}\n${footer}`,
+            actions: [...(rows.actions || []), ...pageActions],
+          });
+        }
       } else if (verb === "executions" || verb === "ps") {
         let executions = await apiService.getExecutions();
         if (rest) {
