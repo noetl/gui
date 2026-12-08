@@ -41,7 +41,7 @@
 # manifest list, push it to the staging tag :TAG-multiarch and verify it in
 # the registry (amd64 + arm64, digests of the two pushed images).
 # Then promote one tag at a time, verifying each right after its push (both
-# archs, both image digests, list digest equal to the staged one): :X.Y.Z,
+# archs, both image digests, list digest reported by that push equal to the staged one): :X.Y.Z,
 # then with --aliases :X.Y, :X, :latest, and the canonical :TAG LAST. The
 # first failure stops the run with reason=promote-<tag>.
 # Every intermediate state is a valid image: a tag is either still the

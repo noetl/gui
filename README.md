@@ -129,8 +129,8 @@ This repo uses these workflows:
 1. Merge PR to `main` with conventional commit message (`feat:` or `fix:`).
 2. Wait for semantic-release to create the GitHub Release and tag.
 3. Wait for `Build image on Release` to publish the semver-tagged amd64 image.
-4. Run `scripts/build-arm64-spark.sh` on the Spark box with `--aliases` to add arm64
-   (see [arm64 image](#arm64-image-spark-box) for the exact command).
+4. Run `scripts/build-arm64-spark.sh` on the Spark box to add arm64, with `--aliases`
+   only for the newest release (see [arm64 image](#arm64-image-spark-box) for the exact command).
 
 ### Manual publish path
 
@@ -150,8 +150,8 @@ and arm64 with the digests it just pushed. If the staging check fails, no
 release tag is touched.
 
 After that, it promotes one tag at a time. It checks each tag right after its
-push: both architectures, both image digests, and a list digest equal to the
-staged one. The order is `:<version>`, then with `--aliases`
+push: both architectures and both image digests read back from the registry, plus the
+list digest reported by that push matching the staged list. The order is `:<version>`, then with `--aliases`
 `:<major>.<minor>`, `:<major>` and `:latest`, and the canonical `:v<version>`
 last. On the first failure it stops with `reason=promote-<tag>`, naming the
 tag. Every intermediate state is a valid image: each tag is either still the
