@@ -30,15 +30,18 @@ export interface PageResult<T> {
   end: number;
 }
 
-const FLAG_NAMES = ["--page", "--limit", "-p", "-n"] as const;
+const LONG_FLAGS = ["--page", "--limit"] as const;
+const SHORT_FLAGS = ["-p", "-n"] as const;
 
 /**
- * True when `word` is one of the recognized paging flags (`--page`, `--limit`,
- * `-p`, `-n`), with or without an inline `=value`. Any other dash-prefixed word
- * is ordinary query text.
+ * True when `word` is one of the recognized paging flags: `--page` / `--limit`
+ * (bare or with an inline `=value`) or exactly `-p` / `-n` (short flags take
+ * a separate value only). Any other dash-prefixed word, including `-p=2` and
+ * `-n=5`, is ordinary query text.
  */
 export function isPlaybooksFlag(word: string): boolean {
-  return FLAG_NAMES.some((name) => word === name || word.startsWith(`${name}=`));
+  if ((SHORT_FLAGS as readonly string[]).includes(word)) return true;
+  return LONG_FLAGS.some((name) => word === name || word.startsWith(`${name}=`));
 }
 
 function parsePositiveInt(flag: string, raw: string | undefined): number {
@@ -60,7 +63,8 @@ function parsePositiveInt(flag: string, raw: string | undefined): number {
  *
  * Supported flags: `--page N`, `--page=N`, `-p N`, `--limit N`, `--limit=N`, `-n N`.
  * Everything else is a query word, including other dash-prefixed words such as
- * `-debug` or `--sort` (so older searches for that literal text keep working).
+ * `-debug`, `--sort`, `-p=2` or `-n=5` (so older searches for that literal text
+ * keep working).
  * A bare `--` ends flag parsing (the rest is query text). Recognized flags with
  * a missing or invalid value throw with the usage text. The limit is clamped
  * to 1..50.
@@ -85,13 +89,11 @@ export function parsePlaybooksArgs(words: string[]): PlaybooksArgs {
     const eq = word.indexOf("=");
     const name = eq >= 0 ? word.slice(0, eq) : word;
     const inline = eq >= 0 ? word.slice(eq + 1) : undefined;
-    const isShort = !name.startsWith("--");
-
     const kind: "page" | "limit" = name === "--page" || name === "-p" ? "page" : "limit";
 
     let raw: string | undefined;
     if (inline !== undefined) {
-      if (isShort) throw new Error(`use "${name} N" (not "${word}") :: ${PLAYBOOKS_USAGE}`);
+      // Only long flags reach here with an inline value (see isPlaybooksFlag).
       raw = inline;
     } else {
       raw = words[index + 1];

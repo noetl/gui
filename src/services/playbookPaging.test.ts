@@ -67,8 +67,15 @@ describe("parsePlaybooksArgs", () => {
     });
   });
 
-  it("rejects the -p=N form", () => {
-    expect(() => parsePlaybooksArgs(words("-p=2"))).toThrow(/usage/);
+  it("treats -p=N and -n=N as query text (short flags take a separate value only)", () => {
+    expect(parsePlaybooksArgs(words("-p=2"))).toEqual({ queryWords: ["-p=2"], query: "-p=2", page: 1, limit: PLAYBOOKS_DEFAULT_LIMIT });
+    expect(parsePlaybooksArgs(words("-n=5"))).toEqual({ queryWords: ["-n=5"], query: "-n=5", page: 1, limit: PLAYBOOKS_DEFAULT_LIMIT });
+    expect(parsePlaybooksArgs(words("demo -p=2 --page 3 -n=5 -n 4"))).toEqual({
+      queryWords: ["demo", "-p=2", "-n=5"],
+      query: "demo -p=2 -n=5",
+      page: 3,
+      limit: 4,
+    });
   });
 
   it("treats non-flag dash tokens and anything after -- as query words", () => {
@@ -92,6 +99,10 @@ describe("playbooksPageCommand", () => {
     expect(playbooksPageCommand({ queryWords: ["a", "-p"], limit: 8 }, 2)).toBe("playbooks --page 2 -- a -p");
   });
 
+  it("does not add a -- separator for -p=N / -n=N query words", () => {
+    expect(playbooksPageCommand({ queryWords: ["-p=2", "-n=5"], limit: 8 }, 2)).toBe("playbooks --page 2 -p=2 -n=5");
+  });
+
   const roundTrip = (queryWords: string[], limit: number, page: number) => {
     const [verb, ...rest] = words(playbooksPageCommand({ queryWords, limit }, page));
     expect(verb).toBe("playbooks");
@@ -106,6 +117,7 @@ describe("playbooksPageCommand", () => {
     { name: "query word -p", queryWords: ["x", "-p"], limit: 8, page: 2 },
     { name: "query word -n", queryWords: ["-n", "y"], limit: 8, page: 2 },
     { name: "query word --limit=5", queryWords: ["--limit=5"], limit: 8, page: 2 },
+    { name: "query words -p=2 and -n=5 (no --)", queryWords: ["-p=2", "x", "-n=5"], limit: 8, page: 2 },
     { name: "non-default limit", queryWords: ["demo", "--sort"], limit: 20, page: 5 },
     { name: "empty query with non-default limit", queryWords: [], limit: 3, page: 7 },
   ];
