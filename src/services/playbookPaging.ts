@@ -30,7 +30,16 @@ export interface PageResult<T> {
   end: number;
 }
 
-const FLAG_PATTERN = /^--?[A-Za-z]/;
+const FLAG_NAMES = ["--page", "--limit", "-p", "-n"] as const;
+
+/**
+ * True when `word` is one of the recognized paging flags (`--page`, `--limit`,
+ * `-p`, `-n`), with or without an inline `=value`. Any other dash-prefixed word
+ * is ordinary query text.
+ */
+export function isPlaybooksFlag(word: string): boolean {
+  return FLAG_NAMES.some((name) => word === name || word.startsWith(`${name}=`));
+}
 
 function parsePositiveInt(flag: string, raw: string | undefined): number {
   if (raw === undefined || raw === "") {
@@ -50,9 +59,11 @@ function parsePositiveInt(flag: string, raw: string | undefined): number {
  * Parse the words after the `playbooks` verb.
  *
  * Supported flags: `--page N`, `--page=N`, `-p N`, `--limit N`, `--limit=N`, `-n N`.
- * Everything else is a query word. A bare `--` ends flag parsing (the rest is
- * query text). Tokens that do not look like flags (e.g. `-` or `-5`) stay
- * query words. The limit is clamped to 1..50.
+ * Everything else is a query word, including other dash-prefixed words such as
+ * `-debug` or `--sort` (so older searches for that literal text keep working).
+ * A bare `--` ends flag parsing (the rest is query text). Recognized flags with
+ * a missing or invalid value throw with the usage text. The limit is clamped
+ * to 1..50.
  */
 export function parsePlaybooksArgs(words: string[]): PlaybooksArgs {
   const queryWords: string[] = [];
@@ -66,7 +77,7 @@ export function parsePlaybooksArgs(words: string[]): PlaybooksArgs {
       queryWords.push(...words.slice(index + 1).filter((rest) => rest !== ""));
       break;
     }
-    if (!FLAG_PATTERN.test(word)) {
+    if (!isPlaybooksFlag(word)) {
       queryWords.push(word);
       continue;
     }
@@ -76,10 +87,7 @@ export function parsePlaybooksArgs(words: string[]): PlaybooksArgs {
     const inline = eq >= 0 ? word.slice(eq + 1) : undefined;
     const isShort = !name.startsWith("--");
 
-    let kind: "page" | "limit";
-    if (name === "--page" || name === "-p") kind = "page";
-    else if (name === "--limit" || name === "-n") kind = "limit";
-    else throw new Error(`unknown option ${name} :: ${PLAYBOOKS_USAGE}`);
+    const kind: "page" | "limit" = name === "--page" || name === "-p" ? "page" : "limit";
 
     let raw: string | undefined;
     if (inline !== undefined) {
@@ -100,11 +108,19 @@ export function parsePlaybooksArgs(words: string[]): PlaybooksArgs {
   return { queryWords, query: queryWords.join(" "), page, limit };
 }
 
-/** Build a command string that re-runs the same query for another page. */
+/**
+ * Build a command string that re-runs the same query for another page.
+ * Flags come first; a `--` separator is inserted before the query words only
+ * when one of them is `--` or a recognized flag, so the result always parses
+ * back (via parsePlaybooksArgs) to the same query, page and limit.
+ */
 export function playbooksPageCommand(args: Pick<PlaybooksArgs, "queryWords" | "limit">, page: number, verb = "playbooks"): string {
-  const parts = [verb, ...args.queryWords];
+  const parts = [verb];
   if (args.limit !== PLAYBOOKS_DEFAULT_LIMIT) parts.push("--limit", String(args.limit));
   parts.push("--page", String(page));
+  const queryWords = args.queryWords.filter((word) => word !== "");
+  if (queryWords.some((word) => word === "--" || isPlaybooksFlag(word))) parts.push("--");
+  parts.push(...queryWords);
   return parts.join(" ");
 }
 

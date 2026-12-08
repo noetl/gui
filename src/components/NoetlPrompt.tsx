@@ -1247,6 +1247,7 @@ const NoetlPrompt: React.FC<NoetlPromptProps> = ({ className }) => {
           const nextCommand = paged.page < paged.pageCount ? playbooksPageCommand(args, paged.page + 1, verb) : undefined;
           const footer = [
             `page ${paged.page}/${paged.pageCount}`,
+            ...(args.page > paged.pageCount ? [`requested page ${args.page}, showing last page`] : []),
             `showing ${paged.start}-${paged.end} of ${paged.total}`,
             ...(nextCommand ? [nextCommand] : []),
           ].join(" :: ");

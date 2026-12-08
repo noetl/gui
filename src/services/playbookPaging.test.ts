@@ -49,9 +49,22 @@ describe("parsePlaybooksArgs", () => {
     expect(() => parsePlaybooksArgs(words("-n"))).toThrow(/-n requires a number/);
   });
 
-  it("rejects unknown flags listing the usage", () => {
-    expect(() => parsePlaybooksArgs(words("demo --sort name"))).toThrow(/unknown option --sort :: usage: playbooks \[query\] \[--page N\] \[--limit N\]/);
-    expect(() => parsePlaybooksArgs(words("-x"))).toThrow(/unknown option -x/);
+  it("keeps other dash-prefixed words as query text (back-compat)", () => {
+    expect(parsePlaybooksArgs(words("-debug"))).toEqual({ queryWords: ["-debug"], query: "-debug", page: 1, limit: PLAYBOOKS_DEFAULT_LIMIT });
+    expect(parsePlaybooksArgs(words("--sort name")).query).toBe("--sort name");
+    expect(parsePlaybooksArgs(words("-x")).query).toBe("-x");
+    expect(parsePlaybooksArgs(words("demo --experimental")).query).toBe("demo --experimental");
+    expect(parsePlaybooksArgs(words("--pages 2")).query).toBe("--pages 2");
+    expect(parsePlaybooksArgs(words("--sort=name")).query).toBe("--sort=name");
+  });
+
+  it("mixes unrecognized dash words with real paging flags", () => {
+    expect(parsePlaybooksArgs(words("--sort name --page 2 -n 5"))).toEqual({
+      queryWords: ["--sort", "name"],
+      query: "--sort name",
+      page: 2,
+      limit: 5,
+    });
   });
 
   it("rejects the -p=N form", () => {
@@ -65,14 +78,48 @@ describe("parsePlaybooksArgs", () => {
 });
 
 describe("playbooksPageCommand", () => {
-  it("rebuilds the command from the query words", () => {
-    expect(playbooksPageCommand({ queryWords: ["tests", "http"], limit: 8 }, 3)).toBe("playbooks tests http --page 3");
+  it("rebuilds the command with flags first", () => {
+    expect(playbooksPageCommand({ queryWords: ["tests", "http"], limit: 8 }, 3)).toBe("playbooks --page 3 tests http");
     expect(playbooksPageCommand({ queryWords: [], limit: 8 }, 2)).toBe("playbooks --page 2");
   });
 
   it("keeps a non-default limit and the verb", () => {
-    expect(playbooksPageCommand({ queryWords: ["x"], limit: 20 }, 2, "catalog")).toBe("catalog x --limit 20 --page 2");
+    expect(playbooksPageCommand({ queryWords: ["x"], limit: 20 }, 2, "catalog")).toBe("catalog --limit 20 --page 2 x");
   });
+
+  it("adds a -- separator only when a query word could be read as a flag", () => {
+    expect(playbooksPageCommand({ queryWords: ["-debug"], limit: 8 }, 2)).toBe("playbooks --page 2 -debug");
+    expect(playbooksPageCommand({ queryWords: ["a", "-p"], limit: 8 }, 2)).toBe("playbooks --page 2 -- a -p");
+  });
+
+  const roundTrip = (queryWords: string[], limit: number, page: number) => {
+    const [verb, ...rest] = words(playbooksPageCommand({ queryWords, limit }, page));
+    expect(verb).toBe("playbooks");
+    return parsePlaybooksArgs(rest);
+  };
+
+  const cases: Array<{ name: string; queryWords: string[]; limit: number; page: number }> = [
+    { name: "plain query", queryWords: ["weather"], limit: 8, page: 2 },
+    { name: "multi-word query", queryWords: ["tests", "fixtures", "http"], limit: 8, page: 3 },
+    { name: "query word --", queryWords: ["a", "--", "b"], limit: 8, page: 2 },
+    { name: "query word --page", queryWords: ["--page"], limit: 8, page: 4 },
+    { name: "query word -p", queryWords: ["x", "-p"], limit: 8, page: 2 },
+    { name: "query word -n", queryWords: ["-n", "y"], limit: 8, page: 2 },
+    { name: "query word --limit=5", queryWords: ["--limit=5"], limit: 8, page: 2 },
+    { name: "non-default limit", queryWords: ["demo", "--sort"], limit: 20, page: 5 },
+    { name: "empty query with non-default limit", queryWords: [], limit: 3, page: 7 },
+  ];
+
+  for (const testCase of cases) {
+    it(`round-trips through parsePlaybooksArgs: ${testCase.name}`, () => {
+      expect(roundTrip(testCase.queryWords, testCase.limit, testCase.page)).toEqual({
+        queryWords: testCase.queryWords,
+        query: testCase.queryWords.join(" "),
+        page: testCase.page,
+        limit: testCase.limit,
+      });
+    });
+  }
 });
 
 describe("paginate", () => {
