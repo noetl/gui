@@ -17,12 +17,11 @@ permissions:
 jobs:
   build_push_image:
     name: build and push GUI image
-    # PR #16's friendly run dialog pushed the bundle size up enough that
-    # npm ci + Vite/TypeScript compile under QEMU-emulated arm64
-    # consistently exceeds 20 minutes (v1.3.0/v1.3.1 both cancelled at
-    # the cap). Cross-compiling on a native amd64 runner is the long-
-    # term answer; raising the cap to 60 minutes is the immediate
-    # unblock so the buildkit cache below can prime itself.
+    # This job builds and pushes the amd64 image only, natively on the
+    # GitHub-hosted runner. The second architecture is built natively on
+    # the Spark box by scripts/build-arm64-spark.sh and joined into the
+    # same multi-arch tags afterwards; until that script runs for a
+    # release, the tags published here are single-arch.
     timeout-minutes: 60
     runs-on: ubuntu-latest
 
@@ -44,9 +43,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -67,16 +63,14 @@ jobs:
         with:
           context: .
           file: Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: true
           build-args: |
             APP_VERSION=${{ env.IMAGE_TAG }}
           labels: ${{ steps.meta.outputs.labels }}
           tags: ${{ steps.meta.outputs.tags }}
           # GitHub Actions cache keeps `npm ci` + the Vite build dist
-          # warm across runs. The first build (cold cache) still pays
-          # the full QEMU cost, but every subsequent release tag
-          # finishes in a few minutes instead of timing out at 20.
+          # warm across runs so release builds stay fast.
           # `mode=max` writes layer cache including intermediate
           # stages, not just the final image.
           cache-from: type=gha,scope=gui-image
