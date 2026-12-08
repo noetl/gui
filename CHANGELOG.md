@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.15.0](https://github.com/noetl/gui/compare/v1.14.0...v1.15.0) (2026-12-08)
+
+### Features
+
+* **prompt:** add paging to the playbooks terminal command (--page, --limit) ([#55](https://github.com/noetl/gui/issues/55)) ([408ce1e](https://github.com/noetl/gui/commit/408ce1e7c193ce0d3e7a18a9819705d9a520f997)), closes [#15](https://github.com/noetl/gui/issues/15)
+
 ## [1.14.0](https://github.com/noetl/gui/compare/v1.13.0...v1.14.0) (2026-12-07)
 
 ### Features
