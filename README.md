@@ -129,7 +129,8 @@ This repo uses these workflows:
 1. Merge PR to `main` with conventional commit message (`feat:` or `fix:`).
 2. Wait for semantic-release to create the GitHub Release and tag.
 3. Wait for `Build image on Release` to publish the semver-tagged amd64 image.
-4. Run `scripts/build-arm64-spark.sh v<version> --aliases` on the Spark box to add arm64.
+4. Run `scripts/build-arm64-spark.sh` on the Spark box with `--aliases` to add arm64
+   (see [arm64 image](#arm64-image-spark-box) for the exact command).
 
 ### Manual publish path
 
@@ -143,23 +144,41 @@ If needed, you can run `Build image on Release` manually from GitHub Actions:
 `scripts/build-arm64-spark.sh` runs on the Spark box (aarch64, rootless podman).
 For a release tag it builds the image natively and pushes `:v<version>-arm64`.
 It pulls the amd64 image the workflow pushed and re-pushes it as
-`:v<version>-amd64`. Then it joins both into a manifest list pushed to
-`:v<version>` and `:<version>` and checks that the registry lists amd64 and arm64.
+`:v<version>-amd64`. It joins both into a manifest list and pushes it to the
+staging tag `:v<version>-multiarch`, then checks that the registry lists amd64
+and arm64 with the digests it just pushed. Only after that check passes does it
+push the same list to `:v<version>` and `:<version>` and check `:v<version>`
+and `:<version>` again. If the staging check fails, no release tag is touched
+and `:v<version>-amd64` stays available for a rollback.
 
-The GHCR token is piped over ssh stdin from your secret manager. It never goes
-on a command line:
+The script, its lock, work dirs and logs all live in `~/builds/gui-arm64/` on
+the Spark box. Copy the script there first, then pipe the GHCR token over ssh
+stdin. The token is read only from the first line of stdin (not a terminal).
+There is no environment variable for it, and it never goes on a command line:
 
 ```bash
-<secret-manager-command> | ssh kadyapam@spark-734e 'bin/build-arm64-spark.sh v1.15.0 [--aliases]'
+ssh kadyapam@spark-734e 'mkdir -p ~/builds/gui-arm64'
+scp scripts/build-arm64-spark.sh kadyapam@spark-734e:builds/gui-arm64/
+TOK="$(<secret-manager-command>)"
+printf '%s\n' "$TOK" | ssh kadyapam@spark-734e 'bash ~/builds/gui-arm64/build-arm64-spark.sh v1.15.0 --aliases'
+unset TOK
 ```
 
 - `--aliases` also moves `:<major>.<minor>`, `:<major>` and `:latest` to the
-  multi-arch list. Use it only for the newest release; without it an older tag
-  never moves `latest` backwards. The workflow moves these tags on every
-  release, so they stay amd64-only until the script runs with `--aliases`.
-- `--dry-run` prints the commands without running anything.
+  multi-arch list. The script refuses (exit 13, `reason=not-latest-release`)
+  unless the tag is the `tag_name` of
+  `https://api.github.com/repos/noetl/gui/releases/latest`. It checks this
+  before the build and again right before it pushes the alias tags, so an older
+  tag never moves `latest` backwards. If the lookup fails, it also refuses. The
+  workflow moves these tags on every release, so they stay amd64-only until the
+  script runs with `--aliases`.
+- `--dry-run` prints the commands without running anything. It does not read
+  stdin or need a token.
 - The script is safe to re-run. Logs are in `~/builds/gui-arm64/` on the Spark
-  box. The last line is `RESULT pushed ...` or `RESULT failed reason=...`.
+  box and are readable only by the owner. The last stdout line is always a
+  `RESULT` line: `RESULT pushed ...` or `RESULT failed reason=...`, including
+  for unexpected errors (`reason=unexpected`) and interrupts
+  (`reason=interrupted`). The header of the script lists the exit codes.
 
 ## Pull published image
 
