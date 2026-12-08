@@ -115,7 +115,10 @@ This repo uses these workflows:
     - `ghcr.io/noetl/gui:<major>.<minor>`
     - `ghcr.io/noetl/gui:<major>`
     - `ghcr.io/noetl/gui:latest`
-  - Builds multi-platform images for `linux/amd64` and `linux/arm64`
+  - Builds the `linux/amd64` image only (no QEMU emulation on GitHub Actions)
+  - The `linux/arm64` image is built natively on the Spark box, see
+    [arm64 image](#arm64-image-spark-box). Until that has run for a release,
+    the release tags are amd64-only.
 
 - `Validate GUI` (`.github/workflows/validate.yml`)
   - Trigger: pull requests and pushes to `main`
@@ -125,7 +128,8 @@ This repo uses these workflows:
 
 1. Merge PR to `main` with conventional commit message (`feat:` or `fix:`).
 2. Wait for semantic-release to create the GitHub Release and tag.
-3. Wait for `Build image on Release` to publish the semver-tagged image.
+3. Wait for `Build image on Release` to publish the semver-tagged amd64 image.
+4. Run `scripts/build-arm64-spark.sh v<version> --aliases` on the Spark box to add arm64.
 
 ### Manual publish path
 
@@ -133,6 +137,29 @@ If needed, you can run `Build image on Release` manually from GitHub Actions:
 
 - Workflow: `Build image on Release`
 - Input: `version` (release tag, for example `v1.2.3`)
+
+### arm64 image (Spark box)
+
+`scripts/build-arm64-spark.sh` runs on the Spark box (aarch64, rootless podman).
+For a release tag it builds the image natively and pushes `:v<version>-arm64`.
+It pulls the amd64 image the workflow pushed and re-pushes it as
+`:v<version>-amd64`. Then it joins both into a manifest list pushed to
+`:v<version>` and `:<version>` and checks that the registry lists amd64 and arm64.
+
+The GHCR token is piped over ssh stdin from your secret manager. It never goes
+on a command line:
+
+```bash
+<secret-manager-command> | ssh kadyapam@spark-734e 'bin/build-arm64-spark.sh v1.15.0 [--aliases]'
+```
+
+- `--aliases` also moves `:<major>.<minor>`, `:<major>` and `:latest` to the
+  multi-arch list. Use it only for the newest release; without it an older tag
+  never moves `latest` backwards. The workflow moves these tags on every
+  release, so they stay amd64-only until the script runs with `--aliases`.
+- `--dry-run` prints the commands without running anything.
+- The script is safe to re-run. Logs are in `~/builds/gui-arm64/` on the Spark
+  box. The last line is `RESULT pushed ...` or `RESULT failed reason=...`.
 
 ## Pull published image
 
