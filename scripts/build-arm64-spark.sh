@@ -27,6 +27,13 @@
 # exit). It is never printed, logged, exported or put on a command line.
 # User: env GHCR_USER (default kadyapam).
 #
+# Registries: if CONTAINERS_REGISTRIES_CONF is unset or empty and
+# ~/builds/noetl-arm64/registries.conf is a readable file, it is exported for
+# podman, so short names like nginx:1.27-alpine and node:20-alpine resolve
+# (that file sets unqualified-search-registries = ["docker.io"]). Set
+# CONTAINERS_REGISTRIES_CONF yourself to override; a set value is never
+# changed. The config in effect is logged (also in --dry-run).
+#
 # Typical run from a workstation (script, lock, work dirs and logs all live in
 # ~/builds/gui-arm64/ on the Spark box):
 #   ssh kadyapam@spark-734e 'mkdir -p ~/builds/gui-arm64'
@@ -159,7 +166,13 @@ exec 0</dev/null
 IMAGE="ghcr.io/noetl/gui"
 REPO_URL="https://github.com/noetl/gui.git"
 LATEST_URL="https://api.github.com/repos/noetl/gui/releases/latest"
-BUILD_ROOT="${HOME}/builds/gui-arm64"
+# HOME may be unset (set -u): BUILD_ROOT is then empty and a real run stops
+# with exit 3 (reason=no-home); a dry-run still prints its plan.
+BUILD_ROOT=""
+if [[ -n "${HOME:-}" ]]; then BUILD_ROOT="${HOME}/builds/gui-arm64"; fi
+# User-level podman registries config, used when present (see the header).
+SPARK_REGISTRIES_CONF=""
+if [[ -n "${HOME:-}" ]]; then SPARK_REGISTRIES_CONF="${HOME}/builds/noetl-arm64/registries.conf"; fi
 
 TAG=""
 ALIASES=0
@@ -287,9 +300,10 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   WORK_DIR="${BUILD_ROOT}/work.XXXXXX"
   echo "# dry-run: tag=${TAG} version=${VERSION} aliases=${ALIASES} user=${GHCR_USER}"
   echo "# dry-run: token = first line of stdin (not read in dry-run)"
-  echo "# dry-run: lock ${BUILD_ROOT}/.lock, log ${BUILD_ROOT}/${TAG}-<timestamp>.log"
+  echo "# dry-run: lock ${BUILD_ROOT:-<HOME unset>}/.lock, log ${BUILD_ROOT:-<HOME unset>}/${TAG}-<timestamp>.log"
 else
   # --- prerequisites -------------------------------------------------------
+  [[ -n "$BUILD_ROOT" ]] || { echo "HOME is not set: cannot place ~/builds/gui-arm64" >&2; result_fail 3 no-home; }
   prereqs=(podman git flock mktemp tee date id)
   if [[ "$ALIASES" -eq 1 ]]; then prereqs+=(curl); fi
   for cmd in "${prereqs[@]}"; do
@@ -330,6 +344,20 @@ else
 fi
 AUTHFILE="${AUTH_DIR}/auth.json"
 SRC_DIR="${WORK_DIR}/gui"
+
+# --- registries config (builtins only; logged, also in dry-run) ---------------
+# Rootless podman 4.9 on the Spark box has no unqualified-search registries,
+# so short names such as nginx:1.27-alpine do not resolve. Use the user-level
+# file when it exists, unless the caller set CONTAINERS_REGISTRIES_CONF.
+if [[ -z "${CONTAINERS_REGISTRIES_CONF:-}" && -n "$SPARK_REGISTRIES_CONF" \
+      && -f "$SPARK_REGISTRIES_CONF" && -r "$SPARK_REGISTRIES_CONF" ]]; then
+  export CONTAINERS_REGISTRIES_CONF="$SPARK_REGISTRIES_CONF"
+fi
+if [[ -n "${CONTAINERS_REGISTRIES_CONF:-}" ]]; then
+  echo "# registries config: CONTAINERS_REGISTRIES_CONF=${CONTAINERS_REGISTRIES_CONF}"
+else
+  echo "# registries config: default (podman system config)"
+fi
 
 if [[ "$ALIASES" -eq 1 ]]; then
   require_latest_release "before the build"
