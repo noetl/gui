@@ -167,6 +167,17 @@ file under `/usr/share/nginx/html` is world-readable. If not, it stops with
 exit 8 and `reason=bad-file-modes`. Without this, nginx would answer 403 for
 `/env-config.js`.
 
+Rootless podman on the Spark box has no unqualified-search registries, so
+short image names do not resolve by default. When
+`~/builds/noetl-arm64/registries.conf` exists, the script uses it
+automatically by exporting `CONTAINERS_REGISTRIES_CONF`. That file sets
+`unqualified-search-registries = ["docker.io"]`, so short names like
+`nginx:1.27-alpine` and `node:20-alpine` resolve. To use another file, set
+`CONTAINERS_REGISTRIES_CONF` yourself; the script never changes a value that is
+already set. The log (and `--dry-run`) shows which config is in effect:
+`# registries config: CONTAINERS_REGISTRIES_CONF=<path>` or
+`# registries config: default (podman system config)`.
+
 The script, its lock, work dirs and logs all live in `~/builds/gui-arm64/` on
 the Spark box. Copy the script there first, then pipe the GHCR token over ssh
 stdin. The token is read only from the first line of stdin (not a terminal).
