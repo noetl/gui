@@ -14,9 +14,14 @@ import {
   Space,
 } from "antd";
 import { PlayCircleOutlined, FileTextOutlined } from "@ant-design/icons";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { apiService } from "../services/api";
-import { extractAgentText, extractTerminalStepOutput } from "../services/agentResult";
+import {
+  RESULT_TEXT_MAX_CHARS,
+  extractAgentText,
+  selectTerminalStepOutput,
+  truncateForDisplay,
+} from "../services/agentResult";
 import type { ExecutionData, UiSchema, UiSchemaField } from "../types";
 import { AppMarkdown } from "./widgets/AppMarkdown";
 import "../styles/PlaybookRunDialog.css";
@@ -266,36 +271,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
         />
       )}
 
-      {phase === "form" && schema && (
-        <>
-          {schema.description_markdown && (
-            // metadata.description from the playbook YAML, rendered with the
-            // dependency-free AppMarkdown widget (HTML is escaped first).
-            <div className="playbook-run-dialog-description">
-              <AppMarkdown args={{ text: schema.description_markdown }} />
-            </div>
-          )}
-          {isRunBlockedByUiSchema(schema) ? (
-            <Alert
-              type="info"
-              showIcon
-              message="This playbook is not exposed in the UI"
-              description="Its metadata.exposed_in_ui is false, so the run form is disabled. Use Execute or the JSON payload modal on the catalog row instead."
-            />
-          ) : schema.fields.length === 0 ? (
-            <Alert
-              type="info"
-              showIcon
-              message="No workload fields"
-              description="This playbook has no `workload:` block — submit will run it with an empty payload."
-            />
-          ) : (
-            <Form layout="vertical" form={form} className="playbook-run-dialog-form">
-              {schema.fields.map((field) => renderField(field))}
-            </Form>
-          )}
-        </>
-      )}
+      {phase === "form" && schema && <RunFormBody schema={schema} form={form} />}
 
       {(phase === "running" || phase === "terminal") && (
         <ExecutionResultPanel
@@ -303,11 +279,55 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
           execution={executionData}
           phase={phase}
           error={error}
+          onClose={onClose}
         />
       )}
     </Modal>
   );
 };
+
+// ---------------------------------------------------------------------------
+// Form body
+// ---------------------------------------------------------------------------
+
+/**
+ * Body of the dialog in the "form" phase: the playbook description, then
+ * either the "not exposed in the UI" notice (no form), the "no workload
+ * fields" notice, or the workload form. Exported for tests.
+ */
+export const RunFormBody: React.FC<{
+  schema: UiSchema;
+  form: ReturnType<typeof Form.useForm>[0];
+}> = ({ schema, form }) => (
+  <>
+    {schema.description_markdown && (
+      // metadata.description from the playbook YAML, rendered with the
+      // dependency-free AppMarkdown widget (HTML is escaped first).
+      <div className="playbook-run-dialog-description">
+        <AppMarkdown args={{ text: schema.description_markdown }} />
+      </div>
+    )}
+    {isRunBlockedByUiSchema(schema) ? (
+      <Alert
+        type="info"
+        showIcon
+        message="This playbook is not exposed in the UI"
+        description="Its metadata.exposed_in_ui is false, so the run form is disabled. Use Execute or the JSON payload modal on the catalog row instead."
+      />
+    ) : schema.fields.length === 0 ? (
+      <Alert
+        type="info"
+        showIcon
+        message="No workload fields"
+        description="This playbook has no `workload:` block — submit will run it with an empty payload."
+      />
+    ) : (
+      <Form layout="vertical" form={form} className="playbook-run-dialog-form">
+        {schema.fields.map((field) => renderField(field))}
+      </Form>
+    )}
+  </>
+);
 
 // ---------------------------------------------------------------------------
 // Field renderers
@@ -492,24 +512,33 @@ const ExecutionResultPanel: React.FC<{
   execution: ExecutionData | null;
   phase: RunPhase;
   error: string | null;
-}> = ({ executionId, execution, phase, error }) => {
+  onClose: () => void;
+}> = ({ executionId, execution, phase, error, onClose }) => {
   const status = (execution?.status || "running").toLowerCase();
   const tone = status === "failed" ? "error" : status === "completed" ? "success" : "processing";
 
   // The terminal step's output wins once playbook.completed is in the
-  // event log; otherwise keep the agent-text extraction.
-  const terminal = useMemo(() => extractTerminalStepOutput(execution), [execution]);
-  const text = useMemo(() => {
+  // event log, unless the run failed or was cancelled; otherwise keep
+  // the agent-text extraction. Only the terminal output is capped.
+  const terminal = useMemo(() => selectTerminalStepOutput(execution), [execution]);
+  const display = useMemo(() => {
     if (terminal) {
-      if (terminal.text !== undefined) return terminal.text;
-      try {
-        return JSON.stringify(terminal.data, null, 2);
-      } catch {
-        return String(terminal.data);
+      let full: string;
+      if (terminal.text !== undefined) {
+        full = terminal.text;
+      } else {
+        try {
+          full = JSON.stringify(terminal.data, null, 2) ?? String(terminal.data);
+        } catch {
+          full = String(terminal.data);
+        }
       }
+      return truncateForDisplay(full, RESULT_TEXT_MAX_CHARS);
     }
-    return execution ? extractAgentText(execution) : "";
+    const fallback = execution ? extractAgentText(execution) : "";
+    return { text: fallback, truncated: false, totalLength: fallback.length };
   }, [execution, terminal]);
+  const text = display.text;
 
   return (
     <div className="playbook-run-dialog-result">
@@ -539,6 +568,20 @@ const ExecutionResultPanel: React.FC<{
       {text && (
         <pre className="playbook-run-dialog-result-text">{text}</pre>
       )}
+
+      {display.truncated && (
+        <Text type="secondary" className="playbook-run-dialog-result-truncated">
+          Output truncated: showing the first {RESULT_TEXT_MAX_CHARS.toLocaleString("en-US")} of{" "}
+          {display.totalLength.toLocaleString("en-US")} characters.{" "}
+          {executionId ? (
+            <Link to={`/execution/${executionId}`} onClick={onClose}>
+              Open the execution detail to see everything.
+            </Link>
+          ) : (
+            "Open the execution detail to see everything."
+          )}
+        </Text>
+      )}
     </div>
   );
 };
@@ -551,7 +594,7 @@ const ExecutionResultPanel: React.FC<{
 // Footer rendering
 // ---------------------------------------------------------------------------
 
-function renderFooter({
+export function renderFooter({
   phase,
   runBlocked,
   submitting,

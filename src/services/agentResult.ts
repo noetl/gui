@@ -232,3 +232,56 @@ export function extractTerminalStepOutput(
   }
   return undefined;
 }
+
+const UNSUCCESSFUL_STATUSES = new Set(["failed", "cancelled", "canceled"]);
+
+/**
+ * True when an execution status (case-insensitive) says the run did not
+ * succeed: ``failed`` or ``cancelled``. Missing / unknown statuses are
+ * not treated as unsuccessful.
+ */
+export function isUnsuccessfulStatus(status: unknown): boolean {
+  return typeof status === "string" && UNSUCCESSFUL_STATUSES.has(status.trim().toLowerCase());
+}
+
+/**
+ * The terminal-step output the Run dialog should show, or undefined.
+ *
+ * The server can still emit ``playbook.completed`` for a failing run, so
+ * the terminal-step output is ignored when the execution status is
+ * failed or cancelled; the caller then falls back to
+ * {@link extractAgentText}, as before. Completed, running and unknown
+ * statuses keep {@link extractTerminalStepOutput}'s behaviour.
+ */
+export function selectTerminalStepOutput(
+  execution: ExecutionData | null | undefined,
+): TerminalStepOutput | undefined {
+  if (!execution || isUnsuccessfulStatus(execution.status)) return undefined;
+  return extractTerminalStepOutput(execution);
+}
+
+/** Maximum characters of terminal-step output shown in the Run dialog. */
+export const RESULT_TEXT_MAX_CHARS = 20_000;
+
+export interface TruncatedText {
+  text: string;
+  truncated: boolean;
+  /** Length of the full text, in UTF-16 code units (``String.length``). */
+  totalLength: number;
+}
+
+/**
+ * Cap ``text`` at ``maxChars`` UTF-16 code units for display. Never
+ * splits a surrogate pair: when the cut would land between the two
+ * halves, the cut moves one unit earlier so the pair is dropped whole.
+ */
+export function truncateForDisplay(text: string, maxChars: number = RESULT_TEXT_MAX_CHARS): TruncatedText {
+  const totalLength = text.length;
+  if (totalLength <= maxChars) return { text, truncated: false, totalLength };
+  let end = Math.max(0, maxChars);
+  if (end > 0) {
+    const last = text.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  }
+  return { text: text.slice(0, end), truncated: true, totalLength };
+}
