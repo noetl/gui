@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { ExecutionData, ExecutionEvent } from "../types";
-import { extractAgentText, extractTerminalStepOutput, stepExitData } from "./agentResult";
+import {
+  RESULT_TEXT_MAX_CHARS,
+  extractAgentText,
+  extractTerminalStepOutput,
+  isUnsuccessfulStatus,
+  selectTerminalStepOutput,
+  stepExitData,
+  truncateForDisplay,
+} from "./agentResult";
 
 // Fixtures follow the verified GET /api/executions/{id} event shape
 // (noetl/server services/execution.rs ExecutionEvent: event_id,
@@ -146,5 +154,96 @@ describe("extractAgentText (unchanged fallback)", () => {
   it("still returns agent text when present", () => {
     const execution = exec([ev(1, "call.done", "agent", { context: { text: " hi " } })]);
     expect(extractAgentText(execution)).toBe("hi");
+  });
+});
+
+describe("selectTerminalStepOutput", () => {
+  // A run whose server log still carries playbook.completed.
+  const events = [exit(1, "reply", "hello world"), completed(2)];
+  // The server's wire status is not limited to the lowercase ExecutionStatus union.
+  const withStatus = (status: string): ExecutionData => ({
+    ...exec(events),
+    status: status as ExecutionData["status"],
+  });
+
+  it("returns the terminal output for completed runs (any case)", () => {
+    for (const status of ["completed", "COMPLETED", "Completed"]) {
+      expect(selectTerminalStepOutput(withStatus(status))).toEqual({
+        text: "hello world",
+        step: "reply",
+        source: "terminal",
+      });
+    }
+  });
+
+  it("returns undefined for failed runs (any case), even with playbook.completed", () => {
+    for (const status of ["failed", "FAILED", " Failed "]) {
+      expect(selectTerminalStepOutput(withStatus(status))).toBeUndefined();
+    }
+  });
+
+  it("returns undefined for cancelled runs", () => {
+    for (const status of ["cancelled", "CANCELLED", "canceled"]) {
+      expect(selectTerminalStepOutput(withStatus(status))).toBeUndefined();
+    }
+  });
+
+  it("behaves like extractTerminalStepOutput for running / unknown / missing statuses", () => {
+    for (const status of ["running", "RUNNING", "mystery", ""]) {
+      const execution = withStatus(status);
+      expect(selectTerminalStepOutput(execution)).toEqual(extractTerminalStepOutput(execution));
+      expect(selectTerminalStepOutput(execution)?.text).toBe("hello world");
+    }
+    const noStatus = { ...exec(events), status: undefined as unknown as ExecutionData["status"] };
+    expect(selectTerminalStepOutput(noStatus)?.text).toBe("hello world");
+    expect(selectTerminalStepOutput(null)).toBeUndefined();
+    expect(selectTerminalStepOutput(undefined)).toBeUndefined();
+  });
+
+  it("isUnsuccessfulStatus only flags failed / cancelled strings", () => {
+    expect(isUnsuccessfulStatus("FAILED")).toBe(true);
+    expect(isUnsuccessfulStatus("Cancelled")).toBe(true);
+    expect(isUnsuccessfulStatus("completed")).toBe(false);
+    expect(isUnsuccessfulStatus("running")).toBe(false);
+    expect(isUnsuccessfulStatus(undefined)).toBe(false);
+    expect(isUnsuccessfulStatus(42)).toBe(false);
+  });
+});
+
+describe("truncateForDisplay", () => {
+  it("uses a 20,000 character default cap", () => {
+    expect(RESULT_TEXT_MAX_CHARS).toBe(20_000);
+  });
+
+  it("leaves text below the limit untouched", () => {
+    expect(truncateForDisplay("abc", 5)).toEqual({ text: "abc", truncated: false, totalLength: 3 });
+    expect(truncateForDisplay("", 5)).toEqual({ text: "", truncated: false, totalLength: 0 });
+  });
+
+  it("leaves text exactly at the limit untouched", () => {
+    expect(truncateForDisplay("abcde", 5)).toEqual({ text: "abcde", truncated: false, totalLength: 5 });
+    const atCap = "x".repeat(RESULT_TEXT_MAX_CHARS);
+    expect(truncateForDisplay(atCap)).toEqual({ text: atCap, truncated: false, totalLength: RESULT_TEXT_MAX_CHARS });
+  });
+
+  it("cuts text above the limit to the first N characters", () => {
+    expect(truncateForDisplay("abcdef", 5)).toEqual({ text: "abcde", truncated: true, totalLength: 6 });
+    const big = "y".repeat(RESULT_TEXT_MAX_CHARS + 123);
+    const result = truncateForDisplay(big);
+    expect(result.truncated).toBe(true);
+    expect(result.text.length).toBe(RESULT_TEXT_MAX_CHARS);
+    expect(result.totalLength).toBe(RESULT_TEXT_MAX_CHARS + 123);
+  });
+
+  it("does not split a surrogate pair at the cut", () => {
+    // "ab" + U+1F600 (two UTF-16 units) + "cd": a cut at 3 lands mid-pair.
+    const text = "ab\u{1F600}cd";
+    expect(text.length).toBe(6);
+    const result = truncateForDisplay(text, 3);
+    expect(result).toEqual({ text: "ab", truncated: true, totalLength: 6 });
+    // A cut right after the pair keeps it whole.
+    expect(truncateForDisplay(text, 4).text).toBe("ab\u{1F600}");
+    // No lone surrogate in the output.
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(result.text)).toBe(false);
   });
 });
