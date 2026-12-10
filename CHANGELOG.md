@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.15.1](https://github.com/noetl/gui/compare/v1.15.0...v1.15.1) (2026-12-10)
+
+### Bug Fixes
+
+* **catalog:** hide the terminal step output on failed runs and cap the result size ([#58](https://github.com/noetl/gui/issues/58)) ([63984cb](https://github.com/noetl/gui/commit/63984cb27b5f2d3515cd94b14eaeb4b80f0dd000)), closes [#15](https://github.com/noetl/gui/issues/15) [#54](https://github.com/noetl/gui/issues/54)
+
 ## [1.15.0](https://github.com/noetl/gui/compare/v1.14.0...v1.15.0) (2026-12-08)
 
 ### Features
