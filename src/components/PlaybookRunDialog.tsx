@@ -507,7 +507,7 @@ function isTerminalStatus(status?: string): boolean {
   return TERMINAL_STATUSES.has(status.toLowerCase());
 }
 
-const ExecutionResultPanel: React.FC<{
+export const ExecutionResultPanel: React.FC<{
   executionId: string | null;
   execution: ExecutionData | null;
   phase: RunPhase;
