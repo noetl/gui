@@ -60,9 +60,11 @@ describe("result panel render: completed vs failed/cancelled runs", () => {
 
   it("shows the terminal step output with the step label for a completed run", () => {
     const html = render(exec(events, "completed"));
-    expect(html).toContain("Output of step");
-    expect(html).toContain("reply");
+    // the step name is tied to the label: "Output of step <span class="ant-typography css-dev-only-do-not-override-pjilya"><code>reply</code></span>"
+    expect(html).toMatch(/Output of step (?:<span[^>]*>)?<code>reply<\/code>/);
     expect(html).toContain("terminal step says hi");
+    // and the old fallback text is not shown alongside it
+    expect(html).not.toContain("agent fallback text");
   });
 
   it("falls back to the pre-#54 output with no step label for failed and cancelled runs", () => {
@@ -93,5 +95,8 @@ describe("result panel render: truncation", () => {
     const exact = "y".repeat(RESULT_TEXT_MAX_CHARS);
     const html = render(exec([exit(1, "reply", exact), completed(2)], "completed"));
     expect(html).not.toContain("Output truncated");
+    // and the terminal output really rendered, in full
+    expect(html).toMatch(/Output of step (?:<span[^>]*>)?<code>reply<\/code>/);
+    expect(html).toContain("y".repeat(RESULT_TEXT_MAX_CHARS));
   });
 });
