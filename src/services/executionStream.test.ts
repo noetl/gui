@@ -159,7 +159,7 @@ describe("startLiveExecutionUpdates", () => {
     const { sources, getExecution } = setup();
     await flush();
     sources[0].fail();
-    sources[0].emit("stream/end", { execution_id: "42", reason: "terminal" });
+    sources[0].emit("stream/end", { execution_id: "42", reason: "expired" });
     await flush();
     expect(getExecution).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(2000);
@@ -179,7 +179,7 @@ describe("startLiveExecutionUpdates", () => {
     expect(sources[0].closed).toBe(1);
     const calls = getExecution.mock.calls.length;
     await vi.advanceTimersByTimeAsync(2000);
-    expect(getExecution.mock.calls.length).toBeGreaterThan(calls);
+    expect(getExecution.mock.calls.length).toBe(calls + 1);
   });
 
   it("polls only when there is no stream URL", async () => {
@@ -200,6 +200,39 @@ describe("startLiveExecutionUpdates", () => {
     expect(sources[0].closed).toBe(1);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(getExecution).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a 404 (execution not readable yet) instead of stopping", async () => {
+    let calls = 0;
+    const getExecution = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw { response: { status: 404 } };
+      return { status: "completed" };
+    });
+    const { cb, sources } = setup({ getExecution, streamUrl: null });
+    await flush();
+    expect(cb.onFatal).not.toHaveBeenCalled();
+    expect(sources).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(getExecution).toHaveBeenCalledTimes(2);
+    expect(cb.onTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  it("coalesces frames that arrive during a request into one follow-up fetch", async () => {
+    const resolvers: Array<(v: Exec) => void> = [];
+    const getExecution = vi.fn(() => new Promise<Exec>((r) => resolvers.push(r)));
+    const { sources } = setup({ getExecution });
+    expect(getExecution).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 3; i += 1) {
+      sources[0].emit("playbook/state", { execution_id: "42", event_type: "step.exit" });
+    }
+    expect(getExecution).toHaveBeenCalledTimes(1);
+    resolvers[0]({ status: "running" });
+    await flush();
+    expect(getExecution).toHaveBeenCalledTimes(2);
+    resolvers[1]({ status: "running" });
+    await flush();
+    expect(getExecution).toHaveBeenCalledTimes(2);
   });
 
   it("keeps one deadline for the whole run", async () => {

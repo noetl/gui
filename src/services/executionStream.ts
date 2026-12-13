@@ -155,7 +155,7 @@ export interface LiveExecutionOptions<T extends { status?: string }> {
   onTerminal: () => void;
   /** The shared deadline passed before a terminal status. */
   onTimeout: () => void;
-  /** A permanent REST refusal (400/401/403/404); updates stop. */
+  /** A permanent REST refusal (401/403); updates stop. */
   onFatal: (message: string) => void;
   /** Absolute time (ms, same clock as `now`) after which updates stop. */
   deadline: number;
@@ -170,7 +170,9 @@ export interface LiveExecutionOptions<T extends { status?: string }> {
   createEventSource?: (url: string) => EventSourceLike;
 }
 
-const FATAL_STATUSES = new Set([400, 401, 403, 404]);
+// A just-created execution can briefly 404 before its projection exists, so
+// only an auth refusal is permanent; everything else retries until the deadline.
+const FATAL_STATUSES = new Set([401, 403]);
 
 /**
  * Keep the result panel's execution up to date. The stream is used only as a
@@ -186,7 +188,8 @@ const FATAL_STATUSES = new Set([400, 401, 403, 404]);
 export function startLiveExecutionUpdates<T extends { status?: string }>(opts: LiveExecutionOptions<T>): () => void {
   const pollIntervalMs = opts.pollIntervalMs ?? 2000;
   const streamRefreshMs = opts.streamRefreshMs ?? 15000;
-  const stallMs = opts.stallMs ?? 60000;
+  // The gateway pings every 30s by default.
+  const stallMs = opts.stallMs ?? 75000;
   const now = opts.now ?? (() => Date.now());
   const setTimer = opts.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimer = opts.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
@@ -247,7 +250,8 @@ export function startLiveExecutionUpdates<T extends { status?: string }>(opts: L
         opts.onFatal(`Execution status request failed (HTTP ${status}). Open the execution detail page for live status.`);
         return;
       }
-      // Network blip, 429 or 5xx: retry on the next tick until the deadline.
+      // 404 (not readable yet), network blip, 429 or 5xx: retry on the next
+      // tick until the deadline.
     } finally {
       inFlight = false;
     }

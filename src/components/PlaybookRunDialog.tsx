@@ -73,15 +73,14 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   const [executionData, setExecutionData] = useState<ExecutionData | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Epoch counter incremented every time we start or stop a polling
-  // session. The async tick() captures the epoch it was scheduled
-  // under and bails out before touching state or rescheduling if the
-  // epoch has moved on — covers the case where stopPolling() fires
-  // while an in-flight getExecution() is still resolving.
+  // Epoch counter incremented every time live updates start or stop
+  // (and on close / path change). Live-update callbacks and the execute
+  // request capture it and drop their result once it has moved on.
   const pollEpochRef = useRef<number>(0);
 
-  // Local helper used by both the open/path effect and handleSubmit so
-  // we never leak a polling loop tied to a previous execution / path.
+  // stop() of the running live-update session (stream and/or polling).
+  // stopPolling is used by the open/path effect and handleSubmit so we
+  // never leak a session tied to a previous execution / path.
   const liveStopRef = useRef<(() => void) | null>(null);
 
   const stopPolling = () => {
@@ -103,6 +102,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
       return;
     }
     stopPolling();
+    setSubmitting(false);
     setPhase("loading-schema");
     setSchema(null);
     setError(null);
@@ -160,7 +160,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
       onTerminal: live(() => setPhase("terminal")),
       onTimeout: live(() => {
         setPhase("terminal");
-        setError("Polling timed out. Open the execution detail page for live status.");
+        setError("Timed out waiting for the run to finish. Open the execution detail page for live status.");
       }),
       onFatal: (message) => {
         if (epoch !== pollEpochRef.current) return;
@@ -198,6 +198,8 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
       if (submitEpoch !== pollEpochRef.current) return;
       setExecutionId(response.execution_id);
       setPhase("running");
+      // startPolling bumps the epoch, so release `submitting` first.
+      setSubmitting(false);
       startPolling(response.execution_id);
     } catch (err: any) {
       // Form validation failures from form.validateFields() carry
@@ -211,7 +213,8 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
       const detail = err?.response?.data?.detail || err?.message || "execute failed";
       setError(String(detail));
     } finally {
-      setSubmitting(false);
+      // A newer open/run owns `submitting` once the epoch has moved on.
+      if (submitEpoch === pollEpochRef.current) setSubmitting(false);
     }
   };
 
@@ -549,7 +552,7 @@ export const ExecutionResultPanel: React.FC<{
 
       {phase === "running" && (
         <div className="playbook-run-dialog-result-pending">
-          <Spin /> <Text type="secondary">Polling execution every {POLL_INTERVAL_MS / 1000}s…</Text>
+          <Spin /> <Text type="secondary">Waiting for execution updates…</Text>
         </div>
       )}
 
