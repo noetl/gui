@@ -22,6 +22,7 @@ import {
   selectTerminalStepOutput,
   truncateForDisplay,
 } from "../services/agentResult";
+import { executionStreamUrl, startLiveExecutionUpdates } from "../services/executionStream";
 import type { ExecutionData, UiSchema, UiSchemaField } from "../types";
 import { AppMarkdown } from "./widgets/AppMarkdown";
 import "../styles/PlaybookRunDialog.css";
@@ -72,8 +73,6 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   const [executionData, setExecutionData] = useState<ExecutionData | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const pollTimerRef = useRef<number | null>(null);
-  const pollStartedAtRef = useRef<number | null>(null);
   // Epoch counter incremented every time we start or stop a polling
   // session. The async tick() captures the epoch it was scheduled
   // under and bails out before touching state or rescheduling if the
@@ -83,13 +82,13 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
 
   // Local helper used by both the open/path effect and handleSubmit so
   // we never leak a polling loop tied to a previous execution / path.
+  const liveStopRef = useRef<(() => void) | null>(null);
+
   const stopPolling = () => {
     pollEpochRef.current += 1;
-    if (pollTimerRef.current !== null) {
-      window.clearTimeout(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-    pollStartedAtRef.current = null;
+    const stop = liveStopRef.current;
+    liveStopRef.current = null;
+    stop?.();
   };
 
   // Reset state whenever the dialog re-opens for a new playbook AND
@@ -141,45 +140,43 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
     };
   }, [open, path, form]);
 
+  // Live updates for one run: the gateway's per-execution event stream when
+  // there is a gateway session, 2s polling otherwise or as its fallback
+  // (see startLiveExecutionUpdates). One 5-minute deadline covers the run.
   const startPolling = (id: string) => {
     stopPolling();
-    // Capture the epoch under which this polling session started.
-    // Every awaited tick re-checks it before mutating state or
-    // scheduling a follow-up so an in-flight request that resolves
-    // *after* stopPolling() can't restart the loop.
     const epoch = pollEpochRef.current;
-    pollStartedAtRef.current = Date.now();
-    const tick = async () => {
-      if (epoch !== pollEpochRef.current) return;
-      try {
-        const next = await apiService.getExecution(id);
-        if (epoch !== pollEpochRef.current) return;
-        setExecutionData(next);
-        if (isTerminalStatus(next.status)) {
-          setPhase("terminal");
-          stopPolling();
-          return;
-        }
-      } catch (err) {
-        // Network blip — keep polling unless we've passed the timeout
-        // or the session was cancelled while the request was in flight.
-        if (epoch !== pollEpochRef.current) return;
-      }
-      const elapsed = Date.now() - (pollStartedAtRef.current || Date.now());
-      if (elapsed >= POLL_TIMEOUT_MS) {
+    const live = (fn: () => void) => () => {
+      if (epoch === pollEpochRef.current) fn();
+    };
+    liveStopRef.current = startLiveExecutionUpdates<ExecutionData>({
+      executionId: id,
+      streamUrl: executionStreamUrl(id),
+      getExecution: (executionId) => apiService.getExecution(executionId),
+      isTerminal: isTerminalStatus,
+      onData: (next) => {
+        if (epoch === pollEpochRef.current) setExecutionData(next);
+      },
+      onTerminal: live(() => setPhase("terminal")),
+      onTimeout: live(() => {
         setPhase("terminal");
         setError("Polling timed out. Open the execution detail page for live status.");
-        stopPolling();
-        return;
-      }
-      if (epoch !== pollEpochRef.current) return;
-      pollTimerRef.current = window.setTimeout(tick, POLL_INTERVAL_MS);
-    };
-    tick();
+      }),
+      onFatal: (message) => {
+        if (epoch !== pollEpochRef.current) return;
+        setPhase("terminal");
+        setError(message);
+      },
+      deadline: Date.now() + POLL_TIMEOUT_MS,
+      pollIntervalMs: POLL_INTERVAL_MS,
+    });
   };
 
   const handleSubmit = async () => {
     if (!path || !schema || isRunBlockedByUiSchema(schema)) return;
+    // The dialog may close or switch playbook while the execute request is
+    // in flight; every close bumps the epoch, so a late response is dropped.
+    const submitEpoch = pollEpochRef.current;
     setSubmitting(true);
     // Clear any error / stale execution data from a previous attempt so
     // a successful resubmit doesn't keep showing a leftover warning in
@@ -198,6 +195,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
         version: schema.version || "latest",
         workload,
       });
+      if (submitEpoch !== pollEpochRef.current) return;
       setExecutionId(response.execution_id);
       setPhase("running");
       startPolling(response.execution_id);
@@ -209,6 +207,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
         setSubmitting(false);
         return;
       }
+      if (submitEpoch !== pollEpochRef.current) return;
       const detail = err?.response?.data?.detail || err?.message || "execute failed";
       setError(String(detail));
     } finally {
