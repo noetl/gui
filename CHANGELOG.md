@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.16.0](https://github.com/noetl/gui/compare/v1.15.1...v1.16.0) (2026-12-13)
+
+### Features
+
+* **catalog:** follow run results over the gateway execution stream, polling as fallback ([#61](https://github.com/noetl/gui/issues/61)) ([444c3a3](https://github.com/noetl/gui/commit/444c3a3cd5f8c8fed80c209706911b0dfd9c57c9)), closes [#15](https://github.com/noetl/gui/issues/15)
+
 ## [1.15.1](https://github.com/noetl/gui/compare/v1.15.0...v1.15.1) (2026-12-10)
 
 ### Bug Fixes
