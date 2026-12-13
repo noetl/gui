@@ -168,6 +168,17 @@ describe("startLiveExecutionUpdates", () => {
     expect(getExecution).toHaveBeenCalledTimes(4);
   });
 
+  it("switches to an immediate refresh plus 2s polling on stream/end alone", async () => {
+    const { sources, getExecution } = setup();
+    await flush();
+    sources[0].emit("stream/end", { execution_id: "42", reason: "expired" });
+    await flush();
+    expect(sources[0].closed).toBe(1);
+    expect(getExecution).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(getExecution).toHaveBeenCalledTimes(3);
+  });
+
   it("falls back to polling when the stream stalls (no frames or pings)", async () => {
     const { sources, getExecution } = setup({ stallMs: 5000, streamRefreshMs: 60_000 });
     await flush();

@@ -196,11 +196,12 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
         workload,
       });
       if (submitEpoch !== pollEpochRef.current) return;
-      setExecutionId(response.execution_id);
+      const runId = String(response.execution_id);
+      setExecutionId(runId);
       setPhase("running");
       // startPolling bumps the epoch, so release `submitting` first.
       setSubmitting(false);
-      startPolling(response.execution_id);
+      startPolling(runId);
     } catch (err: any) {
       // Form validation failures from form.validateFields() carry
       // .errorFields; surface them above the form rather than as a
