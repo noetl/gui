@@ -130,7 +130,7 @@ export function createRunDialogController(getDeps: () => RunDialogControllerDeps
       },
       deadline: (deps.now ?? Date.now)() + deps.pollTimeoutMs,
       pollIntervalMs: deps.pollIntervalMs,
-    } as LiveUpdatesArgs);
+    });
   };
 
   const submit = async ({ path, schema }: SubmitInput) => {
