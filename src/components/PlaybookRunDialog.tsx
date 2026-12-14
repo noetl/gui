@@ -23,6 +23,13 @@ import {
   truncateForDisplay,
 } from "../services/agentResult";
 import { executionStreamUrl, startLiveExecutionUpdates } from "../services/executionStream";
+import {
+  createRunDialogController,
+  isRunBlockedByUiSchema,
+  type RunDialogController,
+  type RunDialogControllerDeps,
+  type RunPhase,
+} from "../services/runDialogController";
 import type { ExecutionData, UiSchema, UiSchemaField } from "../types";
 import { AppMarkdown } from "./widgets/AppMarkdown";
 import "../styles/PlaybookRunDialog.css";
@@ -49,16 +56,6 @@ type RunDialogProps = {
   fallbackTitle?: string;
 };
 
-type RunPhase = "form" | "loading-schema" | "schema-error" | "running" | "terminal";
-
-/**
- * True only when the ui_schema explicitly says the playbook is not
- * exposed in the UI (`exposed_in_ui === false`). A missing flag means an
- * older server that does not report it, so the form stays available.
- */
-export function isRunBlockedByUiSchema(schema: Pick<UiSchema, "exposed_in_ui"> | null | undefined): boolean {
-  return schema?.exposed_in_ui === false;
-}
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_TIMEOUT_MS = 5 * 60 * 1000;
@@ -73,22 +70,38 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   const [executionData, setExecutionData] = useState<ExecutionData | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Epoch counter incremented every time live updates start or stop
-  // (and on close / path change). Live-update callbacks and the execute
-  // request capture it and drop their result once it has moved on.
-  const pollEpochRef = useRef<number>(0);
-
-  // stop() of the running live-update session (stream and/or polling).
-  // stopPolling is used by the open/path effect and handleSubmit so we
-  // never leak a session tied to a previous execution / path.
-  const liveStopRef = useRef<(() => void) | null>(null);
-
-  const stopPolling = () => {
-    pollEpochRef.current += 1;
-    const stop = liveStopRef.current;
-    liveStopRef.current = null;
-    stop?.();
+  // Run / live-update lifecycle (epoch, live-update session, submit and the
+  // open/path effect) lives in the controller, created once per dialog.
+  // Its callbacks are read at call time, so they always see the latest
+  // props and state setters.
+  const controllerDepsRef = useRef<RunDialogControllerDeps | null>(null);
+  controllerDepsRef.current = {
+    setPhase,
+    setError,
+    setExecutionId,
+    setExecutionData,
+    setSubmitting,
+    setSchema,
+    setFieldsValue: (values) => form.setFieldsValue(values),
+    resetFields: () => form.resetFields(),
+    validateFields: () => form.validateFields(),
+    buildWorkload: buildWorkloadFromForm,
+    loadSchema: (p) => apiService.getUiSchema(p, "latest"),
+    execute: (request) => apiService.executePlaybookWithPayload(request),
+    startLiveUpdates: (args) =>
+      startLiveExecutionUpdates<ExecutionData>({
+        ...args,
+        getExecution: (executionId) => apiService.getExecution(executionId),
+      }),
+    streamUrl: executionStreamUrl,
+    pollTimeoutMs: POLL_TIMEOUT_MS,
+    pollIntervalMs: POLL_INTERVAL_MS,
   };
+  const controllerRef = useRef<RunDialogController | null>(null);
+  if (controllerRef.current === null) {
+    controllerRef.current = createRunDialogController(() => controllerDepsRef.current as RunDialogControllerDeps);
+  }
+  const controller = controllerRef.current;
 
   // Reset state whenever the dialog re-opens for a new playbook AND
   // tear down any in-flight polling when ``open`` flips false or the
@@ -96,128 +109,9 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   // not us, so without this cleanup setExecutionData would keep firing
   // after the user has closed the dialog or switched to a different
   // playbook.
-  useEffect(() => {
-    if (!open || !path) {
-      stopPolling();
-      return;
-    }
-    stopPolling();
-    setSubmitting(false);
-    setPhase("loading-schema");
-    setSchema(null);
-    setError(null);
-    setExecutionId(null);
-    setExecutionData(null);
-    form.resetFields();
+  useEffect(() => controller.openEffect(Boolean(open && path), path), [open, path, form, controller]);
 
-    let cancelled = false;
-    apiService
-      .getUiSchema(path, "latest")
-      .then((next) => {
-        if (cancelled) return;
-        setSchema(next);
-        setPhase("form");
-        // Pre-populate defaults so simple "click run" cases work without
-        // the user typing anything.
-        const initial: Record<string, unknown> = {};
-        for (const field of next.fields) {
-          if (field.default !== undefined && field.default !== null) {
-            initial[field.name] = field.default as unknown;
-          }
-        }
-        form.setFieldsValue(initial);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        const detail = err?.response?.data?.detail || err?.message || "ui_schema unavailable";
-        setError(String(detail));
-        setPhase("schema-error");
-      });
-
-    return () => {
-      cancelled = true;
-      stopPolling();
-    };
-  }, [open, path, form]);
-
-  // Live updates for one run: the gateway's per-execution event stream when
-  // there is a gateway session, 2s polling otherwise or as its fallback
-  // (see startLiveExecutionUpdates). One 5-minute deadline covers the run.
-  const startPolling = (id: string) => {
-    stopPolling();
-    const epoch = pollEpochRef.current;
-    const live = (fn: () => void) => () => {
-      if (epoch === pollEpochRef.current) fn();
-    };
-    liveStopRef.current = startLiveExecutionUpdates<ExecutionData>({
-      executionId: id,
-      streamUrl: executionStreamUrl(id),
-      getExecution: (executionId) => apiService.getExecution(executionId),
-      isTerminal: isTerminalStatus,
-      onData: (next) => {
-        if (epoch === pollEpochRef.current) setExecutionData(next);
-      },
-      onTerminal: live(() => setPhase("terminal")),
-      onTimeout: live(() => {
-        setPhase("terminal");
-        setError("Timed out waiting for the run to finish. Open the execution detail page for live status.");
-      }),
-      onFatal: (message) => {
-        if (epoch !== pollEpochRef.current) return;
-        setPhase("terminal");
-        setError(message);
-      },
-      deadline: Date.now() + POLL_TIMEOUT_MS,
-      pollIntervalMs: POLL_INTERVAL_MS,
-    });
-  };
-
-  const handleSubmit = async () => {
-    if (!path || !schema || isRunBlockedByUiSchema(schema)) return;
-    // The dialog may close or switch playbook while the execute request is
-    // in flight; every close bumps the epoch, so a late response is dropped.
-    const submitEpoch = pollEpochRef.current;
-    setSubmitting(true);
-    // Clear any error / stale execution data from a previous attempt so
-    // a successful resubmit doesn't keep showing a leftover warning in
-    // the result panel.
-    setError(null);
-    setExecutionData(null);
-    try {
-      const values = await form.validateFields();
-      const workload = buildWorkloadFromForm(values, schema.fields);
-      const response = await apiService.executePlaybookWithPayload({
-        path,
-        // Pin to the same version the ui_schema came from. Without this
-        // an upstream catalog re-register between schema fetch and run
-        // could route the click to a different version than the form
-        // shape expects.
-        version: schema.version || "latest",
-        workload,
-      });
-      if (submitEpoch !== pollEpochRef.current) return;
-      const runId = String(response.execution_id);
-      setExecutionId(runId);
-      setPhase("running");
-      // startPolling bumps the epoch, so release `submitting` first.
-      setSubmitting(false);
-      startPolling(runId);
-    } catch (err: any) {
-      // Form validation failures from form.validateFields() carry
-      // .errorFields; surface them above the form rather than as a
-      // toast/inline panel by leaving the form open.
-      if (err?.errorFields) {
-        setSubmitting(false);
-        return;
-      }
-      if (submitEpoch !== pollEpochRef.current) return;
-      const detail = err?.response?.data?.detail || err?.message || "execute failed";
-      setError(String(detail));
-    } finally {
-      // A newer open/run owns `submitting` once the epoch has moved on.
-      if (submitEpoch === pollEpochRef.current) setSubmitting(false);
-    }
-  };
+  const handleSubmit = () => controller.submit({ path, schema });
 
   const heading = useMemo(() => {
     if (schema?.title) return schema.title;
@@ -503,12 +397,6 @@ function coerceFieldValue(raw: unknown, field: UiSchemaField): unknown {
 // Execution result panel
 // ---------------------------------------------------------------------------
 
-const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
-
-function isTerminalStatus(status?: string): boolean {
-  if (!status) return false;
-  return TERMINAL_STATUSES.has(status.toLowerCase());
-}
 
 export const ExecutionResultPanel: React.FC<{
   executionId: string | null;
@@ -654,3 +542,5 @@ export function renderFooter({
 }
 
 export default PlaybookRunDialog;
+
+export { isRunBlockedByUiSchema };

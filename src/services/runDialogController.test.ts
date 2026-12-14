@@ -1,0 +1,220 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("./api", () => ({ apiService: {} }));
+vi.mock("./gatewayBaseUrl", () => ({ resolveGatewayBaseUrl: () => "https://gw.example" }));
+
+import {
+  createRunDialogController,
+  type LiveUpdatesArgs,
+  type RunDialogControllerDeps,
+} from "./runDialogController";
+import type { UiSchema } from "../types";
+
+const schema = { path: "p", version: 1, kind: "Playbook", fields: [] } as unknown as UiSchema;
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 10; i += 1) await Promise.resolve();
+};
+
+/** Real controller with recorded state setters and controllable async deps. */
+function setup() {
+  const state: Record<string, unknown> = {};
+  const record = (key: string) => (value: unknown) => {
+    state[key] = value;
+  };
+  const executes: Array<ReturnType<typeof deferred<{ execution_id: string | number }>>> = [];
+  const live: Array<{ args: LiveUpdatesArgs; stop: ReturnType<typeof vi.fn> }> = [];
+  const deps: RunDialogControllerDeps = {
+    setPhase: record("phase"),
+    setError: record("error"),
+    setExecutionId: record("executionId"),
+    setExecutionData: record("executionData"),
+    setSubmitting: record("submitting"),
+    setSchema: record("schema"),
+    setFieldsValue: () => {},
+    resetFields: () => {},
+    validateFields: async () => ({}),
+    buildWorkload: () => ({}),
+    loadSchema: async () => schema,
+    execute: () => {
+      const d = deferred<{ execution_id: string | number }>();
+      executes.push(d);
+      return d.promise;
+    },
+    startLiveUpdates: (args) => {
+      const stop = vi.fn();
+      live.push({ args, stop });
+      return stop;
+    },
+    streamUrl: () => null,
+    pollTimeoutMs: 300_000,
+    pollIntervalMs: 2000,
+  };
+  const controller = createRunDialogController(() => deps);
+  // React runs the effect: first for the initial render, cleanup on change/unmount.
+  let cleanup: () => void = () => {};
+  const render = (open: boolean, path: string | undefined = "p") => {
+    cleanup();
+    cleanup = controller.openEffect(Boolean(open && path), open ? path : path);
+  };
+  const unmount = () => cleanup();
+  return { controller, state, executes, live, render, unmount };
+}
+
+async function startRun(h: ReturnType<typeof setup>, id: string) {
+  const pending = h.controller.submit({ path: "p", schema });
+  await flush();
+  h.executes[h.executes.length - 1].resolve({ execution_id: id });
+  await pending;
+}
+
+describe("run dialog controller: late execute response", () => {
+  it("applies the response and starts live updates while the dialog stays open", async () => {
+    const h = setup();
+    h.render(true);
+    await startRun(h, "42");
+    expect(h.state).toMatchObject({ phase: "running", executionId: "42", submitting: false });
+    expect(h.live.map((l) => l.args.executionId)).toEqual(["42"]);
+  });
+
+  it("drops a response that arrives after the dialog closed", async () => {
+    const h = setup();
+    h.render(true);
+    const pending = h.controller.submit({ path: "p", schema });
+    await flush();
+    h.render(false);
+    h.executes[0].resolve({ execution_id: "7" });
+    await pending;
+    expect(h.state.phase).not.toBe("running");
+    expect(h.state.executionId).not.toBe("7");
+    expect(h.live).toHaveLength(0);
+  });
+
+  it("drops a response that arrives after close and re-open, and a newer submit still works", async () => {
+    const h = setup();
+    h.render(true);
+    const pending = h.controller.submit({ path: "p", schema });
+    await flush();
+    h.render(false);
+    h.render(true);
+    expect(h.state.submitting).toBe(false);
+    h.executes[0].resolve({ execution_id: "7" });
+    await pending;
+    expect(h.state.executionId).not.toBe("7");
+    expect(h.live).toHaveLength(0);
+    await startRun(h, "8");
+    expect(h.state).toMatchObject({ phase: "running", executionId: "8" });
+    expect(h.live.map((l) => l.args.executionId)).toEqual(["8"]);
+  });
+
+  it("drops a late execute failure after close instead of showing its error", async () => {
+    const h = setup();
+    h.render(true);
+    const pending = h.controller.submit({ path: "p", schema });
+    await flush();
+    h.render(false);
+    h.render(true);
+    h.state.error = null;
+    h.executes[0].reject(new Error("execute failed"));
+    await pending;
+    expect(h.state.error).toBeNull();
+  });
+
+  it("drops a response that arrives after switching to another playbook", async () => {
+    const h = setup();
+    h.render(true, "a");
+    const pending = h.controller.submit({ path: "a", schema });
+    await flush();
+    h.render(true, "b");
+    h.executes[0].resolve({ execution_id: "7" });
+    await pending;
+    expect(h.state.executionId).not.toBe("7");
+    expect(h.live).toHaveLength(0);
+  });
+});
+
+describe("run dialog controller: close, reopen, switch and new-run cleanup", () => {
+  it("closing the dialog stops the live updates of the running execution once", async () => {
+    const h = setup();
+    h.render(true);
+    await startRun(h, "1");
+    h.render(false);
+    expect(h.live[0].stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("unmounting stops live updates", async () => {
+    const h = setup();
+    h.render(true);
+    await startRun(h, "1");
+    h.unmount();
+    expect(h.live[0].stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-opening after close starts a fresh form with no live session left over", async () => {
+    const h = setup();
+    h.render(true);
+    await startRun(h, "1");
+    h.render(false);
+    h.render(true);
+    await flush();
+    expect(h.live[0].stop).toHaveBeenCalledTimes(1);
+    expect(h.live).toHaveLength(1);
+    expect(h.state).toMatchObject({ phase: "form", executionId: null, executionData: null, error: null });
+  });
+
+  it("switching playbook stops the previous run's live updates", async () => {
+    const h = setup();
+    h.render(true, "a");
+    await startRun(h, "1");
+    h.render(true, "b");
+    expect(h.live[0].stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("callbacks of a stopped run are ignored after close, re-open or a new run", async () => {
+    const h = setup();
+    h.render(true);
+    await startRun(h, "1");
+    const first = h.live[0].args;
+    h.render(false);
+    h.render(true);
+    await flush();
+    h.state.executionData = null;
+    first.onData({ status: "completed" } as never);
+    first.onTerminal();
+    first.onTimeout();
+    first.onFatal("nope");
+    expect(h.state.executionData).toBeNull();
+    expect(h.state.phase).toBe("form");
+    expect(h.state.error).toBeNull();
+
+    await startRun(h, "2");
+    const second = h.live[1].args;
+    await startRun(h, "3");
+    expect(h.live[1].stop).toHaveBeenCalledTimes(1);
+    h.state.executionData = null;
+    second.onData({ status: "running" } as never);
+    second.onTerminal();
+    expect(h.state.executionData).toBeNull();
+    expect(h.state.phase).toBe("running");
+    h.live[2].args.onData({ status: "running" } as never);
+    expect(h.state.executionData).toEqual({ status: "running" });
+  });
+
+  it("current-run callbacks still update the dialog", async () => {
+    const h = setup();
+    h.render(true);
+    await startRun(h, "1");
+    h.live[0].args.onTerminal();
+    expect(h.state.phase).toBe("terminal");
+  });
+});
