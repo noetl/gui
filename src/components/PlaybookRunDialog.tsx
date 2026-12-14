@@ -23,6 +23,7 @@ import {
   truncateForDisplay,
 } from "../services/agentResult";
 import { executionStreamUrl, startLiveExecutionUpdates } from "../services/executionStream";
+import { createRunDialogSession, type RunDialogSession } from "../services/runDialogSession";
 import type { ExecutionData, UiSchema, UiSchemaField } from "../types";
 import { AppMarkdown } from "./widgets/AppMarkdown";
 import "../styles/PlaybookRunDialog.css";
@@ -76,19 +77,14 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   // Epoch counter incremented every time live updates start or stop
   // (and on close / path change). Live-update callbacks and the execute
   // request capture it and drop their result once it has moved on.
-  const pollEpochRef = useRef<number>(0);
-
   // stop() of the running live-update session (stream and/or polling).
   // stopPolling is used by the open/path effect and handleSubmit so we
   // never leak a session tied to a previous execution / path.
-  const liveStopRef = useRef<(() => void) | null>(null);
+  const sessionRef = useRef<RunDialogSession | null>(null);
+  if (sessionRef.current === null) sessionRef.current = createRunDialogSession();
+  const session = sessionRef.current;
 
-  const stopPolling = () => {
-    pollEpochRef.current += 1;
-    const stop = liveStopRef.current;
-    liveStopRef.current = null;
-    stop?.();
-  };
+  const stopPolling = () => session.stop();
 
   // Reset state whenever the dialog re-opens for a new playbook AND
   // tear down any in-flight polling when ``open`` flips false or the
@@ -144,31 +140,33 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   // there is a gateway session, 2s polling otherwise or as its fallback
   // (see startLiveExecutionUpdates). One 5-minute deadline covers the run.
   const startPolling = (id: string) => {
-    stopPolling();
-    const epoch = pollEpochRef.current;
-    const live = (fn: () => void) => () => {
-      if (epoch === pollEpochRef.current) fn();
-    };
-    liveStopRef.current = startLiveExecutionUpdates<ExecutionData>({
-      executionId: id,
-      streamUrl: executionStreamUrl(id),
-      getExecution: (executionId) => apiService.getExecution(executionId),
-      isTerminal: isTerminalStatus,
-      onData: (next) => {
-        if (epoch === pollEpochRef.current) setExecutionData(next);
-      },
-      onTerminal: live(() => setPhase("terminal")),
-      onTimeout: live(() => {
-        setPhase("terminal");
-        setError("Timed out waiting for the run to finish. Open the execution detail page for live status.");
-      }),
-      onFatal: (message) => {
-        if (epoch !== pollEpochRef.current) return;
-        setPhase("terminal");
-        setError(message);
-      },
-      deadline: Date.now() + POLL_TIMEOUT_MS,
-      pollIntervalMs: POLL_INTERVAL_MS,
+    // Stops the previous session and bumps the epoch once.
+    session.startLive(() => {
+      const epoch = session.epoch();
+      const live = (fn: () => void) => () => {
+        if (session.isCurrent(epoch)) fn();
+      };
+      return startLiveExecutionUpdates<ExecutionData>({
+        executionId: id,
+        streamUrl: executionStreamUrl(id),
+        getExecution: (executionId) => apiService.getExecution(executionId),
+        isTerminal: isTerminalStatus,
+        onData: (next) => {
+          if (session.isCurrent(epoch)) setExecutionData(next);
+        },
+        onTerminal: live(() => setPhase("terminal")),
+        onTimeout: live(() => {
+          setPhase("terminal");
+          setError("Timed out waiting for the run to finish. Open the execution detail page for live status.");
+        }),
+        onFatal: (message) => {
+          if (!session.isCurrent(epoch)) return;
+          setPhase("terminal");
+          setError(message);
+        },
+        deadline: Date.now() + POLL_TIMEOUT_MS,
+        pollIntervalMs: POLL_INTERVAL_MS,
+      });
     });
   };
 
@@ -176,7 +174,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
     if (!path || !schema || isRunBlockedByUiSchema(schema)) return;
     // The dialog may close or switch playbook while the execute request is
     // in flight; every close bumps the epoch, so a late response is dropped.
-    const submitEpoch = pollEpochRef.current;
+    const submitEpoch = session.epoch();
     setSubmitting(true);
     // Clear any error / stale execution data from a previous attempt so
     // a successful resubmit doesn't keep showing a leftover warning in
@@ -195,7 +193,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
         version: schema.version || "latest",
         workload,
       });
-      if (submitEpoch !== pollEpochRef.current) return;
+      if (!session.isCurrent(submitEpoch)) return;
       const runId = String(response.execution_id);
       setExecutionId(runId);
       setPhase("running");
@@ -210,12 +208,12 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
         setSubmitting(false);
         return;
       }
-      if (submitEpoch !== pollEpochRef.current) return;
+      if (!session.isCurrent(submitEpoch)) return;
       const detail = err?.response?.data?.detail || err?.message || "execute failed";
       setError(String(detail));
     } finally {
       // A newer open/run owns `submitting` once the epoch has moved on.
-      if (submitEpoch === pollEpochRef.current) setSubmitting(false);
+      if (session.isCurrent(submitEpoch)) setSubmitting(false);
     }
   };
 
