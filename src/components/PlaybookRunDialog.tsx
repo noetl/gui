@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
   Form,
@@ -75,7 +75,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   // Its callbacks are read at call time, so they always see the latest
   // props and state setters.
   const controllerDepsRef = useRef<RunDialogControllerDeps | null>(null);
-  controllerDepsRef.current = {
+  const controllerDeps: RunDialogControllerDeps = {
     setPhase,
     setError,
     setExecutionId,
@@ -97,6 +97,12 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
     pollTimeoutMs: POLL_TIMEOUT_MS,
     pollIntervalMs: POLL_INTERVAL_MS,
   };
+  // Publish this render's deps after commit and before the passive effects
+  // run, so the controller's open/path effect below sees the latest values
+  // without writing a ref during render.
+  useLayoutEffect(() => {
+    controllerDepsRef.current = controllerDeps;
+  });
   const controllerRef = useRef<RunDialogController | null>(null);
   if (controllerRef.current === null) {
     controllerRef.current = createRunDialogController(() => controllerDepsRef.current as RunDialogControllerDeps);

@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("./api", () => ({ apiService: {} }));
-vi.mock("./gatewayBaseUrl", () => ({ resolveGatewayBaseUrl: () => "https://gw.example" }));
-
 import {
   createRunDialogController,
   type LiveUpdatesArgs,
@@ -21,6 +18,10 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+let validationFailure = false;
+let schemaFailure: unknown = null;
+let schemaPending: Promise<UiSchema> | null = null;
 
 const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -43,9 +44,16 @@ function setup() {
     setSchema: record("schema"),
     setFieldsValue: () => {},
     resetFields: () => {},
-    validateFields: async () => ({}),
+    validateFields: async () => {
+      if (validationFailure) throw { errorFields: [{ name: "x" }] };
+      return {};
+    },
     buildWorkload: () => ({}),
-    loadSchema: async () => schema,
+    loadSchema: async () => {
+      if (schemaFailure) throw schemaFailure;
+      if (schemaPending) return schemaPending;
+      return schema;
+    },
     execute: () => {
       const d = deferred<{ execution_id: string | number }>();
       executes.push(d);
@@ -65,7 +73,7 @@ function setup() {
   let cleanup: () => void = () => {};
   const render = (open: boolean, path: string | undefined = "p") => {
     cleanup();
-    cleanup = controller.openEffect(Boolean(open && path), open ? path : path);
+    cleanup = controller.openEffect(Boolean(open && path), path);
   };
   const unmount = () => cleanup();
   return { controller, state, executes, live, render, unmount };
@@ -216,5 +224,60 @@ describe("run dialog controller: close, reopen, switch and new-run cleanup", () 
     await startRun(h, "1");
     h.live[0].args.onTerminal();
     expect(h.state.phase).toBe("terminal");
+  });
+});
+
+describe("run dialog controller: validation and schema loading", () => {
+  it("a form validation failure leaves the form open without an error or a run", async () => {
+    const h = setup();
+    h.render(true);
+    validationFailure = true;
+    await h.controller.submit({ path: "p", schema });
+    validationFailure = false;
+    expect(h.executes).toHaveLength(0);
+    expect(h.state.submitting).toBe(false);
+    expect(h.state.error ?? null).toBeNull();
+    expect(h.live).toHaveLength(0);
+  });
+
+  it("does nothing when the schema blocks the run or is missing", async () => {
+    const h = setup();
+    h.render(true);
+    await h.controller.submit({ path: "p", schema: null });
+    await h.controller.submit({ path: "p", schema: { ...schema, exposed_in_ui: false } as UiSchema });
+    expect(h.executes).toHaveLength(0);
+    expect(h.state.submitting).toBe(false);
+  });
+
+  it("loads the schema on open, pre-fills defaults and reaches the form phase", async () => {
+    const h = setup();
+    h.render(true);
+    expect(h.state.phase).toBe("loading-schema");
+    await flush();
+    expect(h.state.phase).toBe("form");
+    expect(h.state.schema).toBe(schema);
+  });
+
+  it("shows schema-error with the server detail when the schema fails to load", async () => {
+    const h = setup();
+    schemaFailure = { response: { data: { detail: "no ui_schema" } } };
+    h.render(true);
+    await flush();
+    schemaFailure = null;
+    expect(h.state.phase).toBe("schema-error");
+    expect(h.state.error).toBe("no ui_schema");
+  });
+
+  it("drops a schema response that resolves after the dialog closed", async () => {
+    const h = setup();
+    const d = deferred<UiSchema>();
+    schemaPending = d.promise;
+    h.render(true);
+    h.render(false);
+    d.resolve(schema);
+    await flush();
+    schemaPending = null;
+    expect(h.state.schema).not.toBe(schema);
+    expect(h.state.phase).not.toBe("form");
   });
 });
