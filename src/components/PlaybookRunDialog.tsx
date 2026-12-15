@@ -24,7 +24,11 @@ import {
   truncateForDisplay,
 } from "../services/agentResult";
 import { executionStreamUrl, startLiveExecutionUpdates } from "../services/executionStream";
-import { credentialGlobMatches, filterCredentialNames } from "../services/credentialGlob";
+import {
+  filterCredentialNames,
+  isCredentialPickerField,
+  isCredentialValueAllowed,
+} from "../services/credentialGlob";
 import {
   createRunDialogController,
   isRunBlockedByUiSchema,
@@ -127,7 +131,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   // field as a free-text input with the glob check.
   const [credentialNames, setCredentialNames] = useState<string[] | null>(null);
   const wantsCredentials =
-    phase === "form" && Boolean(schema?.fields.some((field) => Boolean(field.credential_glob)));
+    phase === "form" && Boolean(schema?.fields.some((field) => isCredentialPickerField(field)));
   useEffect(() => {
     if (!open || !wantsCredentials) {
       setCredentialNames(null);
@@ -283,6 +287,42 @@ function renderField(field: UiSchemaField, credentialNames: string[] | null = nu
     initialValue: field.default,
   } as const;
 
+  if (isCredentialPickerField(field)) {
+    // Suggest the stored credentials whose name matches the glob. Free text
+    // stays allowed: aliases kept outside the credential store (for example a
+    // keychain alias) won't be listed. The description goes in `extra` so a
+    // validation error is still shown (`help` would replace it).
+    const glob = field.credential_glob as string;
+    const options = filterCredentialNames(glob, credentialNames ?? []).map((name) => ({ value: name }));
+    return (
+      <Form.Item
+        key={field.name}
+        {...commonProps}
+        help={undefined}
+        extra={help}
+        rules={[
+          {
+            validator: (_rule, value) =>
+              isCredentialValueAllowed(glob, value, field.default)
+                ? Promise.resolve()
+                : Promise.reject(new Error(`Must match ${glob}`)),
+          },
+        ]}
+      >
+        <AutoComplete
+          options={options}
+          placeholder={`Credential matching ${glob}`}
+          filterOption={(input, option) =>
+            String(option?.value ?? "").toLowerCase().includes(input.toLowerCase())
+          }
+          allowClear
+        >
+          {field.secret ? <Input.Password /> : undefined}
+        </AutoComplete>
+      </Form.Item>
+    );
+  }
+
   switch (field.kind) {
     case "boolean":
       return (
@@ -345,40 +385,6 @@ function renderField(field: UiSchemaField, credentialNames: string[] | null = nu
       );
     case "string":
     default:
-      if (field.credential_glob) {
-        // Suggest the stored credentials whose name matches the glob. Free
-        // text stays allowed: aliases kept outside the credential store (for
-        // example a keychain alias) won't be listed.
-        const options = filterCredentialNames(field.credential_glob, credentialNames ?? []).map((name) => ({
-          value: name,
-        }));
-        return (
-          <Form.Item
-            key={field.name}
-            {...commonProps}
-            rules={[
-              {
-                validator: (_rule, value) =>
-                  value === undefined ||
-                  value === null ||
-                  value === "" ||
-                  (typeof value === "string" && credentialGlobMatches(field.credential_glob as string, value))
-                    ? Promise.resolve()
-                    : Promise.reject(new Error(`Must match ${field.credential_glob}`)),
-              },
-            ]}
-          >
-            <AutoComplete
-              options={options}
-              placeholder={`Credential matching ${field.credential_glob}`}
-              filterOption={(input, option) =>
-                String(option?.value ?? "").toLowerCase().includes(input.toLowerCase())
-              }
-              allowClear
-            />
-          </Form.Item>
-        );
-      }
       if (field.secret) {
         return (
           <Form.Item key={field.name} {...commonProps}>

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { credentialGlobMatches, filterCredentialNames } from "./credentialGlob";
+import {
+  credentialGlobMatches,
+  filterCredentialNames,
+  isCredentialPickerField,
+  isCredentialValueAllowed,
+} from "./credentialGlob";
 
 describe("credentialGlobMatches", () => {
   it("matches * and ? and treats other characters literally", () => {
@@ -21,5 +26,30 @@ describe("filterCredentialNames", () => {
       "pg_b",
       "pg_a",
     ]);
+  });
+});
+
+describe("isCredentialValueAllowed", () => {
+  it("accepts empty values and the playbook's own default", () => {
+    expect(isCredentialValueAllowed("pg_*", undefined, "mysql")).toBe(true);
+    expect(isCredentialValueAllowed("pg_*", null, undefined)).toBe(true);
+    expect(isCredentialValueAllowed("pg_*", "", undefined)).toBe(true);
+    expect(isCredentialValueAllowed("pg_*", "mysql_default", "mysql_default")).toBe(true);
+    expect(isCredentialValueAllowed("pg_*", 5, 5)).toBe(true);
+  });
+  it("requires other values to be strings matching the glob", () => {
+    expect(isCredentialValueAllowed("pg_*", "pg_main", "mysql_default")).toBe(true);
+    expect(isCredentialValueAllowed("pg_*", "mysql_other", "mysql_default")).toBe(false);
+    expect(isCredentialValueAllowed("pg_*", 5, undefined)).toBe(false);
+  });
+});
+
+describe("isCredentialPickerField", () => {
+  it("covers text-like kinds only", () => {
+    expect(isCredentialPickerField({ kind: "string", credential_glob: "pg_*" })).toBe(true);
+    expect(isCredentialPickerField({ kind: "null", credential_glob: "pg_*" })).toBe(true);
+    expect(isCredentialPickerField({ credential_glob: "pg_*" })).toBe(true);
+    expect(isCredentialPickerField({ kind: "enum", credential_glob: "pg_*" })).toBe(false);
+    expect(isCredentialPickerField({ kind: "string", credential_glob: null })).toBe(false);
   });
 });

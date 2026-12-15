@@ -25,3 +25,24 @@ export function filterCredentialNames(glob: string, names: Array<string | null |
   }
   return out;
 }
+
+/**
+ * Whether a credential field's form value is acceptable. Empty values are fine
+ * (the playbook default applies). A value equal to the playbook's own default
+ * is accepted as declared, even if it doesn't match the glob (for example a
+ * templated name). Anything else must be a string matching the glob.
+ */
+export function isCredentialValueAllowed(glob: string, value: unknown, defaultValue: unknown): boolean {
+  if (value === undefined || value === null || value === "") return true;
+  if (defaultValue !== undefined && defaultValue !== null && value === defaultValue) return true;
+  return typeof value === "string" && credentialGlobMatches(glob, value);
+}
+
+/**
+ * True for fields that get the credential picker: a `credential_glob` on a
+ * text-like field (string, or null/absent kind, which renders as text).
+ */
+export function isCredentialPickerField(field: { kind?: string | null; credential_glob?: string | null }): boolean {
+  if (!field.credential_glob) return false;
+  return field.kind === "string" || field.kind === "null" || field.kind === undefined || field.kind === null;
+}
