@@ -354,7 +354,7 @@ class APIService {
   async getPlaybook(path: string, version: string | number = "latest"): Promise<PlaybookData> {
     const response = await apiClient.post(`/catalog/resource`, {
       "path": path,
-      "version": version
+      "version": String(version)
     });
     return response.data;
   }

@@ -25,10 +25,12 @@ let validationFailure = false;
 let schemaFailure: unknown = null;
 let schemaPending: Promise<UiSchema> | null = null;
 const resourceCalls: Array<[string, string | number]> = [];
+let resourceLoader: (() => Promise<{ content?: string | null; version?: number }>) | null = null;
 
 beforeEach(() => {
   schemaFlag = undefined;
   resourceResult = { content: null };
+  resourceLoader = null;
   resourceCalls.length = 0;
 });
 
@@ -65,6 +67,7 @@ function setup() {
     },
     loadResource: async (path, version) => {
       resourceCalls.push([path, version]);
+      if (resourceLoader) return resourceLoader();
       if (resourceResult instanceof Error) throw resourceResult;
       return resourceResult;
     },
@@ -103,6 +106,9 @@ function setup() {
     },
     setResource: (r: typeof resourceResult) => {
       resourceResult = r;
+    },
+    setResourceLoader: (fn: typeof resourceLoader) => {
+      resourceLoader = fn;
     },
   };
 }
@@ -337,6 +343,26 @@ describe("run dialog controller: exposed_in_ui tri-state from the resource YAML"
     expect((h.state.schema as UiSchema).exposed_in_ui).toBeUndefined();
     expect(h.state.phase).toBe("form");
   });
+  it("blocks when ui_schema says true but the YAML at the same version says false", async () => {
+    const h = await withResource(true, { version: 1, content: yamlDoc("  exposed_in_ui: false\n") });
+    expect((h.state.schema as UiSchema).exposed_in_ui).toBe(false);
+  });
+
+  it("drops a resource response that arrives after the dialog closed", async () => {
+    const h = setup();
+    h.setSchemaFlag(false);
+    let release!: (v: { content?: string | null; version?: number }) => void;
+    h.setResourceLoader(() => new Promise((r) => (release = r)));
+    h.render(true);
+    await flush();
+    h.render(false);
+    const before = { ...h.state };
+    release({ version: 1, content: yamlDoc("  exposed_in_ui: false\n") });
+    await flush();
+    expect(h.state.schema).toBe(before.schema);
+    expect(h.state.phase).not.toBe("form");
+  });
+
   it("requests the resource for the schema's version", async () => {
     const h = await withResource(false, { version: 1, content: yamlDoc("") });
     expect(h.resourceCalls).toEqual([["p", 1]]);

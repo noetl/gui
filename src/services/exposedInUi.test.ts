@@ -29,6 +29,10 @@ describe("resolveExposedInUi", () => {
     expect(resolveExposedInUi({ version: 2, exposed_in_ui: false }, { version: 3, content: doc("  exposed_in_ui: false\n") })).toBeUndefined();
     expect(resolveExposedInUi({ version: 2, exposed_in_ui: true }, { version: 3, content: doc("  exposed_in_ui: false\n") })).toBe(true);
   });
+  it("treats a resource without a version as the same version", () => {
+    expect(resolveExposedInUi({ version: 2, exposed_in_ui: false }, { content: doc("  exposed_in_ui: false\n") })).toBe(false);
+    expect(resolveExposedInUi({ version: 2, exposed_in_ui: false }, { version: null, content: doc("") })).toBeUndefined();
+  });
   it("when the YAML is unavailable keeps ui_schema true and treats false as unknown", () => {
     expect(resolveExposedInUi({ version: 1, exposed_in_ui: false }, null)).toBeUndefined();
     expect(resolveExposedInUi({ version: 1, exposed_in_ui: true }, null)).toBe(true);

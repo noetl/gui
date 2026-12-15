@@ -122,3 +122,13 @@ describe("existing catalog calls keep their request bodies", () => {
     expect(post).toHaveBeenCalledWith("/catalog/list", { resource_type: "Agent" });
   });
 });
+
+describe("getPlaybook", () => {
+  it("posts the version as a string (the server's version field is Option<String>)", async () => {
+    post.mockResolvedValue({ data: { path: "p", version: 1 } });
+    await apiService.getPlaybook("p", 1);
+    expect(post).toHaveBeenLastCalledWith("/catalog/resource", { path: "p", version: "1" });
+    await apiService.getPlaybook("p");
+    expect(post).toHaveBeenLastCalledWith("/catalog/resource", { path: "p", version: "latest" });
+  });
+});
