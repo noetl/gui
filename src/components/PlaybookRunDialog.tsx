@@ -6,6 +6,7 @@ import {
   InputNumber,
   Switch,
   Select,
+  AutoComplete,
   Alert,
   Spin,
   Tag,
@@ -23,6 +24,7 @@ import {
   truncateForDisplay,
 } from "../services/agentResult";
 import { executionStreamUrl, startLiveExecutionUpdates } from "../services/executionStream";
+import { credentialGlobMatches, filterCredentialNames } from "../services/credentialGlob";
 import {
   createRunDialogController,
   isRunBlockedByUiSchema,
@@ -120,6 +122,31 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
 
   const handleSubmit = () => controller.submit({ path, schema });
 
+  // Credential names for `# ui:credential=<glob>` fields, loaded once per
+  // dialog open when the form has such a field. A failed load leaves the
+  // field as a free-text input with the glob check.
+  const [credentialNames, setCredentialNames] = useState<string[] | null>(null);
+  const wantsCredentials =
+    phase === "form" && Boolean(schema?.fields.some((field) => Boolean(field.credential_glob)));
+  useEffect(() => {
+    if (!open || !wantsCredentials) {
+      setCredentialNames(null);
+      return;
+    }
+    let cancelled = false;
+    apiService
+      .getCredentials()
+      .then((items) => {
+        if (!cancelled) setCredentialNames(items.map((item) => item.name));
+      })
+      .catch(() => {
+        if (!cancelled) setCredentialNames(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, wantsCredentials]);
+
   const heading = useMemo(() => {
     if (schema?.title) return schema.title;
     if (fallbackTitle) return fallbackTitle;
@@ -175,7 +202,9 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
         />
       )}
 
-      {phase === "form" && schema && <RunFormBody schema={schema} form={form} />}
+      {phase === "form" && schema && (
+        <RunFormBody schema={schema} form={form} credentialNames={credentialNames} />
+      )}
 
       {(phase === "running" || phase === "terminal") && (
         <ExecutionResultPanel
@@ -202,7 +231,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
 export const RunFormBody: React.FC<{
   schema: UiSchema;
   form: ReturnType<typeof Form.useForm>[0];
-}> = ({ schema, form }) => (
+} & { credentialNames?: string[] | null }> = ({ schema, form, credentialNames = null }) => (
   <>
     {schema.description_markdown && (
       // metadata.description from the playbook YAML, rendered with the
@@ -227,7 +256,7 @@ export const RunFormBody: React.FC<{
       />
     ) : (
       <Form layout="vertical" form={form} className="playbook-run-dialog-form">
-        {schema.fields.map((field) => renderField(field))}
+        {schema.fields.map((field) => renderField(field, credentialNames))}
       </Form>
     )}
   </>
@@ -237,7 +266,7 @@ export const RunFormBody: React.FC<{
 // Field renderers
 // ---------------------------------------------------------------------------
 
-function renderField(field: UiSchemaField): React.ReactNode {
+function renderField(field: UiSchemaField, credentialNames: string[] | null = null): React.ReactNode {
   const label = (
     <Space size={6}>
       <span>{field.name}</span>
@@ -316,6 +345,40 @@ function renderField(field: UiSchemaField): React.ReactNode {
       );
     case "string":
     default:
+      if (field.credential_glob) {
+        // Suggest the stored credentials whose name matches the glob. Free
+        // text stays allowed: aliases kept outside the credential store (for
+        // example a keychain alias) won't be listed.
+        const options = filterCredentialNames(field.credential_glob, credentialNames ?? []).map((name) => ({
+          value: name,
+        }));
+        return (
+          <Form.Item
+            key={field.name}
+            {...commonProps}
+            rules={[
+              {
+                validator: (_rule, value) =>
+                  value === undefined ||
+                  value === null ||
+                  value === "" ||
+                  (typeof value === "string" && credentialGlobMatches(field.credential_glob as string, value))
+                    ? Promise.resolve()
+                    : Promise.reject(new Error(`Must match ${field.credential_glob}`)),
+              },
+            ]}
+          >
+            <AutoComplete
+              options={options}
+              placeholder={`Credential matching ${field.credential_glob}`}
+              filterOption={(input, option) =>
+                String(option?.value ?? "").toLowerCase().includes(input.toLowerCase())
+              }
+              allowClear
+            />
+          </Form.Item>
+        );
+      }
       if (field.secret) {
         return (
           <Form.Item key={field.name} {...commonProps}>

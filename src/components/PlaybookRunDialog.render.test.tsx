@@ -66,3 +66,27 @@ describe("PlaybookRunDialog blocked form (exposed_in_ui === false)", () => {
     expect(footer(false)).toContain("Run");
   });
 });
+
+describe("RunFormBody credential fields (# ui:credential)", () => {
+  const credSchema = {
+    ...schema(true),
+    fields: [
+      { name: "db", kind: "string", default: "", credential_glob: "pg_*" } as UiSchema["fields"][number],
+    ],
+  };
+  const Host: React.FC<{ names: string[] | null }> = ({ names }) => {
+    const [form] = Form.useForm();
+    return <RunFormBody schema={credSchema} form={form} credentialNames={names} />;
+  };
+
+  it("renders an autocomplete for a credential_glob field and keeps the glob tag", () => {
+    const html = renderToStaticMarkup(<Host names={["pg_main", "mysql"]} />);
+    expect(html).toContain("ant-select-auto-complete");
+    expect(html).toContain("credential: pg_*");
+  });
+
+  it("still renders the field when the credential list is unavailable", () => {
+    const html = renderToStaticMarkup(<Host names={null} />);
+    expect(html).toContain("ant-select-auto-complete");
+  });
+});
