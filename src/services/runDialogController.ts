@@ -1,4 +1,5 @@
 import type { ExecutionData, UiSchema } from "../types";
+import { resolveExposedInUi } from "./exposedInUi";
 
 /**
  * Run / live-update lifecycle of the playbook run dialog, without React.
@@ -59,6 +60,8 @@ export interface RunDialogControllerDeps extends RunDialogStateSetters {
   validateFields: () => Promise<Record<string, unknown>>;
   buildWorkload: (values: Record<string, unknown>, fields: UiSchema["fields"]) => Record<string, unknown>;
   loadSchema: (path: string) => Promise<UiSchema>;
+  /** Resource YAML for the schema's version, used to read `exposed_in_ui` as a tri-state. */
+  loadResource?: (path: string, version: string | number) => Promise<{ content?: string | null; version?: number | string | null }>;
   resetFields: () => void;
   setSchema: (schema: UiSchema | null) => void;
   setFieldsValue: (values: Record<string, unknown>) => void;
@@ -197,8 +200,20 @@ export function createRunDialogController(getDeps: () => RunDialogControllerDeps
     let cancelled = false;
     deps
       .loadSchema(path)
-      .then((next) => {
+      .then(async (loaded) => {
         if (cancelled) return;
+        let resource: { content?: string | null; version?: number | string | null } | null = null;
+        if (deps.loadResource) {
+          try {
+            resource = await deps.loadResource(path, loaded.version);
+          } catch {
+            resource = null;
+          }
+        }
+        if (cancelled) return;
+        const next: UiSchema = deps.loadResource
+          ? { ...loaded, exposed_in_ui: resolveExposedInUi(loaded, resource) }
+          : loaded;
         deps.setSchema(next);
         deps.setPhase("form");
         // Pre-populate defaults so simple "click run" cases work without

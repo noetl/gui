@@ -351,10 +351,10 @@ class APIService {
     return response.data.entries || [];
   }
 
-  async getPlaybook(path: string): Promise<PlaybookData> {
+  async getPlaybook(path: string, version: string | number = "latest"): Promise<PlaybookData> {
     const response = await apiClient.post(`/catalog/resource`, {
       "path": path,
-      "version": "latest"
+      "version": version
     });
     return response.data;
   }
