@@ -6,6 +6,7 @@ import {
   InputNumber,
   Switch,
   Select,
+  AutoComplete,
   Alert,
   Spin,
   Tag,
@@ -23,6 +24,11 @@ import {
   truncateForDisplay,
 } from "../services/agentResult";
 import { executionStreamUrl, startLiveExecutionUpdates } from "../services/executionStream";
+import {
+  filterCredentialNames,
+  isCredentialPickerField,
+  isCredentialValueAllowed,
+} from "../services/credentialGlob";
 import {
   createRunDialogController,
   isRunBlockedByUiSchema,
@@ -120,6 +126,31 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
 
   const handleSubmit = () => controller.submit({ path, schema });
 
+  // Credential names for `# ui:credential=<glob>` fields, loaded once per
+  // dialog open when the form has such a field. A failed load leaves the
+  // field as a free-text input with the glob check.
+  const [credentialNames, setCredentialNames] = useState<string[] | null>(null);
+  const wantsCredentials =
+    phase === "form" && Boolean(schema?.fields.some((field) => isCredentialPickerField(field)));
+  useEffect(() => {
+    if (!open || !wantsCredentials) {
+      setCredentialNames(null);
+      return;
+    }
+    let cancelled = false;
+    apiService
+      .getCredentials()
+      .then((items) => {
+        if (!cancelled) setCredentialNames(items.map((item) => item.name));
+      })
+      .catch(() => {
+        if (!cancelled) setCredentialNames(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, wantsCredentials]);
+
   const heading = useMemo(() => {
     if (schema?.title) return schema.title;
     if (fallbackTitle) return fallbackTitle;
@@ -175,7 +206,9 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
         />
       )}
 
-      {phase === "form" && schema && <RunFormBody schema={schema} form={form} />}
+      {phase === "form" && schema && (
+        <RunFormBody schema={schema} form={form} credentialNames={credentialNames} />
+      )}
 
       {(phase === "running" || phase === "terminal") && (
         <ExecutionResultPanel
@@ -202,7 +235,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
 export const RunFormBody: React.FC<{
   schema: UiSchema;
   form: ReturnType<typeof Form.useForm>[0];
-}> = ({ schema, form }) => (
+} & { credentialNames?: string[] | null }> = ({ schema, form, credentialNames = null }) => (
   <>
     {schema.description_markdown && (
       // metadata.description from the playbook YAML, rendered with the
@@ -227,7 +260,7 @@ export const RunFormBody: React.FC<{
       />
     ) : (
       <Form layout="vertical" form={form} className="playbook-run-dialog-form">
-        {schema.fields.map((field) => renderField(field))}
+        {schema.fields.map((field) => renderField(field, credentialNames))}
       </Form>
     )}
   </>
@@ -237,7 +270,7 @@ export const RunFormBody: React.FC<{
 // Field renderers
 // ---------------------------------------------------------------------------
 
-function renderField(field: UiSchemaField): React.ReactNode {
+function renderField(field: UiSchemaField, credentialNames: string[] | null = null): React.ReactNode {
   const label = (
     <Space size={6}>
       <span>{field.name}</span>
@@ -253,6 +286,42 @@ function renderField(field: UiSchemaField): React.ReactNode {
     help,
     initialValue: field.default,
   } as const;
+
+  if (isCredentialPickerField(field)) {
+    // Suggest the stored credentials whose name matches the glob. Free text
+    // stays allowed: aliases kept outside the credential store (for example a
+    // keychain alias) won't be listed. The description goes in `extra` so a
+    // validation error is still shown (`help` would replace it).
+    const glob = field.credential_glob as string;
+    const options = filterCredentialNames(glob, credentialNames ?? []).map((name) => ({ value: name }));
+    return (
+      <Form.Item
+        key={field.name}
+        {...commonProps}
+        help={undefined}
+        extra={help}
+        rules={[
+          {
+            validator: (_rule, value) =>
+              isCredentialValueAllowed(glob, value, field.default)
+                ? Promise.resolve()
+                : Promise.reject(new Error(`Must match ${glob}`)),
+          },
+        ]}
+      >
+        <AutoComplete
+          options={options}
+          placeholder={`Credential matching ${glob}`}
+          filterOption={(input, option) =>
+            String(option?.value ?? "").toLowerCase().includes(input.toLowerCase())
+          }
+          allowClear
+        >
+          {field.secret ? <Input.Password /> : undefined}
+        </AutoComplete>
+      </Form.Item>
+    );
+  }
 
   switch (field.kind) {
     case "boolean":
@@ -354,7 +423,7 @@ async function validateJsonText(_rule: unknown, value: unknown): Promise<void> {
 // Workload assembly
 // ---------------------------------------------------------------------------
 
-function buildWorkloadFromForm(
+export function buildWorkloadFromForm(
   values: Record<string, unknown>,
   fields: UiSchemaField[],
 ): Record<string, unknown> {
@@ -368,6 +437,10 @@ function buildWorkloadFromForm(
 
 function coerceFieldValue(raw: unknown, field: UiSchemaField): unknown {
   if (raw === undefined) return field.default;
+  if (isCredentialPickerField(field)) {
+    // The picker yields a plain credential name, whatever the declared kind.
+    return typeof raw === "string" && raw.trim() === "" ? field.default : raw;
+  }
 
   switch (field.kind) {
     case "object":
