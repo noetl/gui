@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.16.1](https://github.com/noetl/gui/compare/v1.16.0...v1.16.1) (2026-12-15)
+
+### Bug Fixes
+
+* **catalog:** block the run form only when the playbook YAML sets exposed_in_ui false ([#65](https://github.com/noetl/gui/issues/65)) ([6af73af](https://github.com/noetl/gui/commit/6af73afe6eb8c278cd395fe24c6c1c6a4bbd1dab)), closes [#15](https://github.com/noetl/gui/issues/15)
+
 ## [1.16.0](https://github.com/noetl/gui/compare/v1.15.1...v1.16.0) (2026-12-13)
 
 ### Features
