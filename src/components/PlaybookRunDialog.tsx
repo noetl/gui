@@ -87,6 +87,7 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
     validateFields: () => form.validateFields(),
     buildWorkload: buildWorkloadFromForm,
     loadSchema: (p) => apiService.getUiSchema(p, "latest"),
+    loadResource: (p, version) => apiService.getPlaybook(p, version),
     execute: (request) => apiService.executePlaybookWithPayload(request),
     startLiveUpdates: (args) =>
       startLiveExecutionUpdates<ExecutionData>({

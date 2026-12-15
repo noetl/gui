@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createRunDialogController,
@@ -8,6 +8,8 @@ import {
 import type { UiSchema } from "../types";
 
 const schema = { path: "p", version: 1, kind: "Playbook", fields: [] } as unknown as UiSchema;
+let schemaFlag: boolean | undefined;
+let resourceResult: { content?: string | null; version?: number } | Error = { content: null };
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -22,6 +24,15 @@ function deferred<T>() {
 let validationFailure = false;
 let schemaFailure: unknown = null;
 let schemaPending: Promise<UiSchema> | null = null;
+const resourceCalls: Array<[string, string | number]> = [];
+let resourceLoader: (() => Promise<{ content?: string | null; version?: number }>) | null = null;
+
+beforeEach(() => {
+  schemaFlag = undefined;
+  resourceResult = { content: null };
+  resourceLoader = null;
+  resourceCalls.length = 0;
+});
 
 const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
@@ -52,7 +63,13 @@ function setup() {
     loadSchema: async () => {
       if (schemaFailure) throw schemaFailure;
       if (schemaPending) return schemaPending;
-      return schema;
+      return schemaFlag === undefined ? schema : ({ ...schema, exposed_in_ui: schemaFlag } as UiSchema);
+    },
+    loadResource: async (path, version) => {
+      resourceCalls.push([path, version]);
+      if (resourceLoader) return resourceLoader();
+      if (resourceResult instanceof Error) throw resourceResult;
+      return resourceResult;
     },
     execute: () => {
       const d = deferred<{ execution_id: string | number }>();
@@ -76,7 +93,24 @@ function setup() {
     cleanup = controller.openEffect(Boolean(open && path), path);
   };
   const unmount = () => cleanup();
-  return { controller, state, executes, live, render, unmount };
+  return {
+    controller,
+    state,
+    executes,
+    live,
+    render,
+    unmount,
+    resourceCalls,
+    setSchemaFlag: (flag: boolean) => {
+      schemaFlag = flag;
+    },
+    setResource: (r: typeof resourceResult) => {
+      resourceResult = r;
+    },
+    setResourceLoader: (fn: typeof resourceLoader) => {
+      resourceLoader = fn;
+    },
+  };
 }
 
 async function startRun(h: ReturnType<typeof setup>, id: string) {
@@ -255,7 +289,7 @@ describe("run dialog controller: validation and schema loading", () => {
     expect(h.state.phase).toBe("loading-schema");
     await flush();
     expect(h.state.phase).toBe("form");
-    expect(h.state.schema).toBe(schema);
+    expect(h.state.schema).toMatchObject({ path: "p", version: 1 });
   });
 
   it("shows schema-error with the server detail when the schema fails to load", async () => {
@@ -279,5 +313,58 @@ describe("run dialog controller: validation and schema loading", () => {
     schemaPending = null;
     expect(h.state.schema).not.toBe(schema);
     expect(h.state.phase).not.toBe("form");
+  });
+});
+
+describe("run dialog controller: exposed_in_ui tri-state from the resource YAML", () => {
+  const yamlDoc = (flag: string) => `kind: Playbook\nmetadata:\n  name: demo\n${flag}`;
+  const withResource = async (
+    schemaFlag: boolean,
+    resource: { content?: string | null; version?: number } | Error,
+  ) => {
+    const h = setup();
+    h.setSchemaFlag(schemaFlag);
+    h.setResource(resource);
+    h.render(true);
+    await flush();
+    return h;
+  };
+
+  it("does not block when ui_schema says false but the YAML has no flag", async () => {
+    const h = await withResource(false, { version: 1, content: yamlDoc("") });
+    expect((h.state.schema as UiSchema).exposed_in_ui).toBeUndefined();
+  });
+  it("blocks when the YAML explicitly says false", async () => {
+    const h = await withResource(false, { version: 1, content: yamlDoc("  exposed_in_ui: false\n") });
+    expect((h.state.schema as UiSchema).exposed_in_ui).toBe(false);
+  });
+  it("treats a failed resource fetch as unknown", async () => {
+    const h = await withResource(false, new Error("boom"));
+    expect((h.state.schema as UiSchema).exposed_in_ui).toBeUndefined();
+    expect(h.state.phase).toBe("form");
+  });
+  it("blocks when ui_schema says true but the YAML at the same version says false", async () => {
+    const h = await withResource(true, { version: 1, content: yamlDoc("  exposed_in_ui: false\n") });
+    expect((h.state.schema as UiSchema).exposed_in_ui).toBe(false);
+  });
+
+  it("drops a resource response that arrives after the dialog closed", async () => {
+    const h = setup();
+    h.setSchemaFlag(false);
+    let release!: (v: { content?: string | null; version?: number }) => void;
+    h.setResourceLoader(() => new Promise((r) => (release = r)));
+    h.render(true);
+    await flush();
+    h.render(false);
+    const before = { ...h.state };
+    release({ version: 1, content: yamlDoc("  exposed_in_ui: false\n") });
+    await flush();
+    expect(h.state.schema).toBe(before.schema);
+    expect(h.state.phase).not.toBe("form");
+  });
+
+  it("requests the resource for the schema's version", async () => {
+    const h = await withResource(false, { version: 1, content: yamlDoc("") });
+    expect(h.resourceCalls).toEqual([["p", 1]]);
   });
 });
