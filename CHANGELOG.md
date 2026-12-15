@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.17.0](https://github.com/noetl/gui/compare/v1.16.1...v1.17.0) (2026-12-15)
+
+### Features
+
+* **catalog:** offer a credential picker for # ui:credential fields in the run dialog ([#66](https://github.com/noetl/gui/issues/66)) ([40d1673](https://github.com/noetl/gui/commit/40d16734512dfc1cc6d6a8473618569f2a582586)), closes [#15](https://github.com/noetl/gui/issues/15)
+
 ## [1.16.1](https://github.com/noetl/gui/compare/v1.16.0...v1.16.1) (2026-12-15)
 
 ### Bug Fixes
