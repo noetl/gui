@@ -423,7 +423,7 @@ async function validateJsonText(_rule: unknown, value: unknown): Promise<void> {
 // Workload assembly
 // ---------------------------------------------------------------------------
 
-function buildWorkloadFromForm(
+export function buildWorkloadFromForm(
   values: Record<string, unknown>,
   fields: UiSchemaField[],
 ): Record<string, unknown> {
@@ -437,6 +437,10 @@ function buildWorkloadFromForm(
 
 function coerceFieldValue(raw: unknown, field: UiSchemaField): unknown {
   if (raw === undefined) return field.default;
+  if (isCredentialPickerField(field)) {
+    // The picker yields a plain credential name, whatever the declared kind.
+    return typeof raw === "string" && raw.trim() === "" ? field.default : raw;
+  }
 
   switch (field.kind) {
     case "object":
