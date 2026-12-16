@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   credentialGlobMatches,
+  credentialListNote,
   filterCredentialNames,
   isCredentialPickerField,
   isCredentialValueAllowed,
@@ -37,10 +38,33 @@ describe("isCredentialValueAllowed", () => {
     expect(isCredentialValueAllowed("pg_*", "mysql_default", "mysql_default")).toBe(true);
     expect(isCredentialValueAllowed("pg_*", 5, 5)).toBe(true);
   });
+  it("treats a whitespace-only value as empty, like coerceFieldValue does", () => {
+    expect(isCredentialValueAllowed("pg_*", " ", undefined)).toBe(true);
+    expect(isCredentialValueAllowed("pg_*", "\t \n", "mysql_default")).toBe(true);
+  });
+  it("checks non-empty values as typed: surrounding spaces are not trimmed", () => {
+    expect(isCredentialValueAllowed("pg_*", " pg_main", undefined)).toBe(false);
+    expect(isCredentialValueAllowed("pg_?", "pg_a ", undefined)).toBe(false);
+    // A trailing `*` still covers trailing spaces: that is the glob's literal meaning.
+    expect(isCredentialValueAllowed("pg_*", "pg_main ", undefined)).toBe(true);
+    // The declared default is still accepted exactly as declared.
+    expect(isCredentialValueAllowed("pg_*", "mysql_default", "mysql_default")).toBe(true);
+    expect(isCredentialValueAllowed("pg_*", " mysql_default", "mysql_default")).toBe(false);
+  });
   it("requires other values to be strings matching the glob", () => {
     expect(isCredentialValueAllowed("pg_*", "pg_main", "mysql_default")).toBe(true);
     expect(isCredentialValueAllowed("pg_*", "mysql_other", "mysql_default")).toBe(false);
     expect(isCredentialValueAllowed("pg_*", 5, undefined)).toBe(false);
+  });
+});
+
+describe("credentialListNote", () => {
+  it("has a note for loading and error only", () => {
+    expect(credentialListNote("loading")).toBe("Loading credentials…");
+    expect(credentialListNote("error")).toBe("Couldn't load the credential list; type the credential name.");
+    expect(credentialListNote("idle")).toBeNull();
+    // An empty list is a successful load, not a failure.
+    expect(credentialListNote("loaded")).toBeNull();
   });
 });
 

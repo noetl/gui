@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Form } from "antd";
 import { describe, expect, it, vi } from "vitest";
 import type { UiSchema } from "../types";
+import type { CredentialListStatus } from "../services/credentialGlob";
 
 // api.ts reads window-backed runtime config at import; nothing here calls
 // it, so keep it out of the node test environment.
@@ -91,6 +92,47 @@ describe("RunFormBody credential fields (# ui:credential)", () => {
   });
 });
 
+describe("RunFormBody credential fields: list status note", () => {
+  const field = {
+    name: "db",
+    kind: "string",
+    default: "",
+    credential_glob: "pg_*",
+    description: "Pick a db",
+  } as UiSchema["fields"][number];
+  const s = { ...schema(true), fields: [field] };
+  const render = (names: string[] | null, status: CredentialListStatus) => {
+    const Host: React.FC = () => {
+      const [form] = Form.useForm();
+      return <RunFormBody schema={s} form={form} credentialNames={names} credentialStatus={status} />;
+    };
+    return renderToStaticMarkup(<Host />);
+  };
+  const LOADING = "Loading credentials…";
+  const ERROR = "Couldn&#x27;t load the credential list; type the credential name.";
+
+  it("shows a loading note next to the description while the list loads", () => {
+    const html = render(null, "loading");
+    expect(html).toContain(LOADING);
+    expect(html).toContain("Pick a db");
+    expect(html).not.toContain(ERROR);
+  });
+  it("shows an error note next to the description when the list fails", () => {
+    const html = render(null, "error");
+    expect(html).toContain(ERROR);
+    expect(html).toContain("Pick a db");
+    expect(html).toContain("ant-select-auto-complete");
+  });
+  it("shows no note once loaded, even when nothing matches", () => {
+    for (const names of [[], ["mysql"]]) {
+      const html = render(names, "loaded");
+      expect(html).not.toContain(LOADING);
+      expect(html).not.toContain(ERROR);
+      expect(html).toContain("Pick a db");
+    }
+  });
+});
+
 describe("RunFormBody credential fields: variants", () => {
   const render = (field: Record<string, unknown>) => {
     const s = { ...schema(true), fields: [field as unknown as UiSchema["fields"][number]] };
@@ -114,6 +156,14 @@ describe("RunFormBody credential fields: variants", () => {
     const html = render({ name: "db", kind: "string", default: "", credential_glob: "pg_*", description: "Pick a db" });
     expect(html).toContain("ant-form-item-extra");
     expect(html).toContain("Pick a db");
+  });
+  it("drops the clear icon on a secret field so it can't overlap the password toggle", () => {
+    // Positive control: with a value set, a plain credential field shows the clear icon.
+    const plain = render({ name: "db", kind: "string", default: "pg_main", credential_glob: "pg_*" });
+    expect(plain).toContain("ant-select-clear");
+    const secret = render({ name: "db", kind: "string", default: "pg_main", credential_glob: "pg_*", secret: true });
+    expect(secret).toContain('type="password"');
+    expect(secret).not.toContain("ant-select-clear");
   });
   it("leaves an enum field with a glob as a select", () => {
     const html = render({ name: "db", kind: "enum", default: "", credential_glob: "pg_*", options: ["a"] });

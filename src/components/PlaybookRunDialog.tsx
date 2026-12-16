@@ -25,9 +25,11 @@ import {
 } from "../services/agentResult";
 import { executionStreamUrl, startLiveExecutionUpdates } from "../services/executionStream";
 import {
+  credentialListNote,
   filterCredentialNames,
   isCredentialPickerField,
   isCredentialValueAllowed,
+  type CredentialListStatus,
 } from "../services/credentialGlob";
 import {
   createRunDialogController,
@@ -75,6 +77,10 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   const [executionId, setExecutionId] = useState<string | null>(null);
   const [executionData, setExecutionData] = useState<ExecutionData | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Which open (controller epoch) and path the current `schema` was loaded
+  // for. Closing keeps the old schema and phase, so on re-open (or a path
+  // switch) the first render would otherwise still look like a loaded form.
+  const [schemaOwner, setSchemaOwner] = useState<{ epoch: number; path: string | undefined } | null>(null);
 
   // Run / live-update lifecycle (epoch, live-update session, submit and the
   // open/path effect) lives in the controller, created once per dialog.
@@ -87,7 +93,10 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
     setExecutionId,
     setExecutionData,
     setSubmitting,
-    setSchema,
+    setSchema: (next) => {
+      setSchema(next);
+      setSchemaOwner(next && controllerRef.current ? { epoch: controllerRef.current.epoch(), path } : null);
+    },
     setFieldsValue: (values) => form.setFieldsValue(values),
     resetFields: () => form.resetFields(),
     validateFields: () => form.validateFields(),
@@ -129,27 +138,47 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
   // Credential names for `# ui:credential=<glob>` fields, loaded once per
   // dialog open when the form has such a field. A failed load leaves the
   // field as a free-text input with the glob check.
-  const [credentialNames, setCredentialNames] = useState<string[] | null>(null);
+  //
+  // The load starts only once the schema of the *current* open is in. The
+  // controller bumps its epoch on every close, open and path switch, so a
+  // schema left over from an earlier open never matches, and each open sends
+  // exactly one request.
+  const [credentialList, setCredentialList] = useState<{
+    status: CredentialListStatus;
+    names: string[] | null;
+  }>({ status: "idle", names: null });
+  const schemaIsCurrent =
+    schemaOwner !== null && schemaOwner.epoch === controller.epoch() && schemaOwner.path === path;
   const wantsCredentials =
-    phase === "form" && Boolean(schema?.fields.some((field) => isCredentialPickerField(field)));
+    open &&
+    phase === "form" &&
+    schemaIsCurrent &&
+    Boolean(schema?.fields.some((field) => isCredentialPickerField(field)));
   useEffect(() => {
-    if (!open || !wantsCredentials) {
-      setCredentialNames(null);
+    if (!wantsCredentials) {
+      setCredentialList((prev) =>
+        prev.status === "idle" && prev.names === null ? prev : { status: "idle", names: null },
+      );
       return;
     }
     let cancelled = false;
+    setCredentialList({ status: "loading", names: null });
+    // GET /api/credentials (noetl/server handlers/credentials.rs,
+    // ListCredentialsQuery) accepts only `type` and `q`, and its list query has
+    // no LIMIT, so this single call returns every stored credential. There is
+    // no paging to follow.
     apiService
       .getCredentials()
       .then((items) => {
-        if (!cancelled) setCredentialNames(items.map((item) => item.name));
+        if (!cancelled) setCredentialList({ status: "loaded", names: items.map((item) => item.name) });
       })
       .catch(() => {
-        if (!cancelled) setCredentialNames(null);
+        if (!cancelled) setCredentialList({ status: "error", names: null });
       });
     return () => {
       cancelled = true;
     };
-  }, [open, wantsCredentials]);
+  }, [wantsCredentials]);
 
   const heading = useMemo(() => {
     if (schema?.title) return schema.title;
@@ -207,7 +236,12 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
       )}
 
       {phase === "form" && schema && (
-        <RunFormBody schema={schema} form={form} credentialNames={credentialNames} />
+        <RunFormBody
+          schema={schema}
+          form={form}
+          credentialNames={credentialList.names}
+          credentialStatus={credentialList.status}
+        />
       )}
 
       {(phase === "running" || phase === "terminal") && (
@@ -235,7 +269,10 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
 export const RunFormBody: React.FC<{
   schema: UiSchema;
   form: ReturnType<typeof Form.useForm>[0];
-} & { credentialNames?: string[] | null }> = ({ schema, form, credentialNames = null }) => (
+  credentialNames?: string[] | null;
+  /** State of the credential list request; drives the loading / error note. */
+  credentialStatus?: CredentialListStatus;
+}> = ({ schema, form, credentialNames = null, credentialStatus = "idle" }) => (
   <>
     {schema.description_markdown && (
       // metadata.description from the playbook YAML, rendered with the
@@ -260,7 +297,7 @@ export const RunFormBody: React.FC<{
       />
     ) : (
       <Form layout="vertical" form={form} className="playbook-run-dialog-form">
-        {schema.fields.map((field) => renderField(field, credentialNames))}
+        {schema.fields.map((field) => renderField(field, credentialNames, credentialStatus))}
       </Form>
     )}
   </>
@@ -270,7 +307,11 @@ export const RunFormBody: React.FC<{
 // Field renderers
 // ---------------------------------------------------------------------------
 
-function renderField(field: UiSchemaField, credentialNames: string[] | null = null): React.ReactNode {
+function renderField(
+  field: UiSchemaField,
+  credentialNames: string[] | null = null,
+  credentialStatus: CredentialListStatus = "idle",
+): React.ReactNode {
   const label = (
     <Space size={6}>
       <span>{field.name}</span>
@@ -294,12 +335,20 @@ function renderField(field: UiSchemaField, credentialNames: string[] | null = nu
     // validation error is still shown (`help` would replace it).
     const glob = field.credential_glob as string;
     const options = filterCredentialNames(glob, credentialNames ?? []).map((name) => ({ value: name }));
+    const note = credentialListNote(credentialStatus);
+    const extra =
+      help || note ? (
+        <>
+          {help && <div>{help}</div>}
+          {note && <div className="playbook-run-dialog-credential-note">{note}</div>}
+        </>
+      ) : undefined;
     return (
       <Form.Item
         key={field.name}
         {...commonProps}
         help={undefined}
-        extra={help}
+        extra={extra}
         rules={[
           {
             validator: (_rule, value) =>
@@ -315,7 +364,9 @@ function renderField(field: UiSchemaField, credentialNames: string[] | null = nu
           filterOption={(input, option) =>
             String(option?.value ?? "").toLowerCase().includes(input.toLowerCase())
           }
-          allowClear
+          // On a secret field the Input.Password visibility toggle would sit
+          // on top of the clear icon, so the clear icon is dropped there.
+          allowClear={!field.secret}
         >
           {field.secret ? <Input.Password /> : undefined}
         </AutoComplete>
@@ -439,6 +490,8 @@ function coerceFieldValue(raw: unknown, field: UiSchemaField): unknown {
   if (raw === undefined) return field.default;
   if (isCredentialPickerField(field)) {
     // The picker yields a plain credential name, whatever the declared kind.
+    // Whitespace-only means "use the default"; anything else is sent as typed
+    // (untrimmed). isCredentialValueAllowed applies the same rule.
     return typeof raw === "string" && raw.trim() === "" ? field.default : raw;
   }
 
