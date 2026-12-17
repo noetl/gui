@@ -147,12 +147,18 @@ const PlaybookRunDialog: React.FC<RunDialogProps> = ({ open, onClose, path, fall
     status: CredentialListStatus;
     names: string[] | null;
   }>({ status: "idle", names: null });
-  // controller.epoch() is read during render on purpose. It is safe because
-  // every epoch bump is followed by a React state update (open/path changes
-  // re-render the dialog, and a successful submit moves the phase to
-  // "running"), so the value read here is never stale while the form shows.
-  // If a future change bumps the epoch without a state update, mirror the
-  // epoch into state instead of reading it here.
+  // controller.epoch() is read during render on purpose. It is safe for these
+  // reasons:
+  // - Every bump that matters while the dialog is open is accompanied by a
+  //   state update: openEffect's open branch calls setSchema(null) and
+  //   setPhase, and startLive runs after the submit setters, batched with them.
+  // - Bumps on close or unmount need no state update of their own, because
+  //   wantsCredentials requires `open` (the form is not shown while closed).
+  // - The close-time bump is what makes a schema left over from the previous
+  //   open fail the epoch check when the dialog is re-opened.
+  // - A path switch is caught by the schemaOwner.path === path check.
+  // If a future change bumps the epoch while the form is shown without a state
+  // update, mirror the epoch into state instead of reading it here.
   const schemaIsCurrent =
     schemaOwner !== null && schemaOwner.epoch === controller.epoch() && schemaOwner.path === path;
   const wantsCredentials =
