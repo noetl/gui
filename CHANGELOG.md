@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.17.1](https://github.com/noetl/gui/compare/v1.17.0...v1.17.1) (2026-12-17)
+
+### Bug Fixes
+
+* **catalog:** credential picker follow-ups from the [#66](https://github.com/noetl/gui/issues/66) review ([#67](https://github.com/noetl/gui/issues/67)) ([75c9a94](https://github.com/noetl/gui/commit/75c9a941482bf0d27284ca16aad001ebf9ad0157)), closes [#15](https://github.com/noetl/gui/issues/15)
+
 ## [1.17.0](https://github.com/noetl/gui/compare/v1.16.1...v1.17.0) (2026-12-15)
 
 ### Features
