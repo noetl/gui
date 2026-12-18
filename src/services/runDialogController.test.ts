@@ -309,6 +309,17 @@ describe("run dialog controller: validation and schema loading", () => {
     expect(h.resourceCalls).toEqual([]);
   });
 
+  it("keeps a ui_schema exposed_in_ui: false as is when there is no resource loader", async () => {
+    const h = setup({ withoutResourceLoader: true });
+    h.setSchemaFlag(false);
+    h.render(true);
+    await flush();
+    expect(h.state.phase).toBe("form");
+    // loadSchema returns its own object carrying the flag here; it must be stored as is.
+    expect(h.state.schema).toStrictEqual({ ...schema, exposed_in_ui: false });
+    expect((h.state.schema as UiSchema).exposed_in_ui).toBe(false);
+  });
+
   it("shows schema-error with the server detail when the schema fails to load", async () => {
     const h = setup();
     schemaFailure = { response: { data: { detail: "no ui_schema" } } };
