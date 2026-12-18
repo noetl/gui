@@ -68,11 +68,11 @@ function setup(options: { withoutResourceLoader?: boolean } = {}) {
     loadResource: options.withoutResourceLoader
       ? undefined
       : async (path, version) => {
-      resourceCalls.push([path, version]);
-      if (resourceLoader) return resourceLoader();
-      if (resourceResult instanceof Error) throw resourceResult;
-      return resourceResult;
-    },
+          resourceCalls.push([path, version]);
+          if (resourceLoader) return resourceLoader();
+          if (resourceResult instanceof Error) throw resourceResult;
+          return resourceResult;
+        },
     execute: () => {
       const d = deferred<{ execution_id: string | number }>();
       executes.push(d);
@@ -291,9 +291,11 @@ describe("run dialog controller: validation and schema loading", () => {
     expect(h.state.phase).toBe("loading-schema");
     await flush();
     expect(h.state.phase).toBe("form");
-    // The harness always supplies loadResource, so the loaded schema is copied
-    // with the resolved flag (here unknown: the resource has no content).
-    expect(h.state.schema).toEqual({ ...schema, exposed_in_ui: undefined });
+    // This harness supplies loadResource, so the loaded schema is copied with
+    // the resolved flag (here unknown: the resource has no content).
+    expect(h.resourceCalls).toEqual([["p", 1]]);
+    // Strict, so a copy that dropped the exposed_in_ui key would fail.
+    expect(h.state.schema).toStrictEqual({ ...schema, exposed_in_ui: undefined });
     expect(h.state.schema).not.toBe(schema);
   });
 
