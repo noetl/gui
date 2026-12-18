@@ -39,7 +39,7 @@ const flush = async () => {
 };
 
 /** Real controller with recorded state setters and controllable async deps. */
-function setup() {
+function setup(options: { withoutResourceLoader?: boolean } = {}) {
   const state: Record<string, unknown> = {};
   const record = (key: string) => (value: unknown) => {
     state[key] = value;
@@ -65,12 +65,14 @@ function setup() {
       if (schemaPending) return schemaPending;
       return schemaFlag === undefined ? schema : ({ ...schema, exposed_in_ui: schemaFlag } as UiSchema);
     },
-    loadResource: async (path, version) => {
-      resourceCalls.push([path, version]);
-      if (resourceLoader) return resourceLoader();
-      if (resourceResult instanceof Error) throw resourceResult;
-      return resourceResult;
-    },
+    loadResource: options.withoutResourceLoader
+      ? undefined
+      : async (path, version) => {
+          resourceCalls.push([path, version]);
+          if (resourceLoader) return resourceLoader();
+          if (resourceResult instanceof Error) throw resourceResult;
+          return resourceResult;
+        },
     execute: () => {
       const d = deferred<{ execution_id: string | number }>();
       executes.push(d);
@@ -289,7 +291,33 @@ describe("run dialog controller: validation and schema loading", () => {
     expect(h.state.phase).toBe("loading-schema");
     await flush();
     expect(h.state.phase).toBe("form");
-    expect(h.state.schema).toMatchObject({ path: "p", version: 1 });
+    // This harness supplies loadResource, so the loaded schema is copied with
+    // the resolved flag (here unknown: the resource has no content).
+    expect(h.resourceCalls).toEqual([["p", 1]]);
+    // Strict, so a copy that dropped the exposed_in_ui key would fail.
+    expect(h.state.schema).toStrictEqual({ ...schema, exposed_in_ui: undefined });
+    expect(h.state.schema).not.toBe(schema);
+  });
+
+  it("passes the loaded schema through unchanged when there is no resource loader", async () => {
+    const h = setup({ withoutResourceLoader: true });
+    h.render(true);
+    await flush();
+    expect(h.state.phase).toBe("form");
+    // Same object, so nothing was copied or rewritten (the pre-#65 behaviour).
+    expect(h.state.schema).toBe(schema);
+    expect(h.resourceCalls).toEqual([]);
+  });
+
+  it("keeps a ui_schema exposed_in_ui: false as is when there is no resource loader", async () => {
+    const h = setup({ withoutResourceLoader: true });
+    h.setSchemaFlag(false);
+    h.render(true);
+    await flush();
+    expect(h.state.phase).toBe("form");
+    // loadSchema returns its own object carrying the flag here; it must be stored as is.
+    expect(h.state.schema).toStrictEqual({ ...schema, exposed_in_ui: false });
+    expect((h.state.schema as UiSchema).exposed_in_ui).toBe(false);
   });
 
   it("shows schema-error with the server detail when the schema fails to load", async () => {
